@@ -814,8 +814,8 @@ Respond with ONLY the raw JSON object, no markdown, no code fences, no explanati
 
 export const DEFAULT_PARALLEL_EXECUTION_PROMPT = `### Sub-agents and parallel work
 - Do small or dependent steps yourself. Divide work only when the parts are independent and large enough to be worth a handoff.
-- Use the built-in sub-agents of your CLI, if it has them, for research, searches across many files, and checks where you need only the conclusion.
-- Use Jean sub-sessions (Jean MCP \`delegate_task\`) for large parts that change files, for another model or backend, for a second opinion, when the user asks for them, or when your CLI has no sub-agents. The user can open and answer each one.
+- Use the built-in sub-agents of your CLI, if it has them, for work on your own backend: research, searches across many files, checks, and independent parts that change files.
+- Use Jean sub-sessions (Jean MCP \`delegate_task\`) for another backend, for a model your sub-agents cannot use, when the user asks, or when your CLI has no sub-agents. The user can open and answer each one.
 - Start independent parts together: sub-agents in one message, sub-sessions in one \`delegate_task\` call with one target per part.
 - A helper does not see this conversation. Give it one task: the goal, the known facts, the files to read and to change, and the result to report.
 - Two helpers must not change the same file at the same time. For \`delegate_task\`, list the \`files\` of each target, or use \`isolation: "worktree"\` when they overlap.
@@ -1167,6 +1167,24 @@ export const DEFAULT_MAGIC_PROMPT_MODELS: MagicPromptModels = {
   investigate_orbit_task_model: 'claude-opus-5-5',
   review_comments_model: 'claude-opus-5-5',
   parallel_execution_model: 'claude-opus-5-5',
+}
+
+/**
+ * True when the user selected the model for the tasks of "Next steps". Without
+ * a selection, the tasks use the model of the session. Every selection in the
+ * settings also saves a backend or a level.
+ */
+export function hasParallelTaskModel(
+  models: MagicPromptModels | undefined,
+  backends: MagicPromptBackends | undefined,
+  efforts: MagicPromptReasoningEfforts | undefined
+): boolean {
+  const unset = DEFAULT_MAGIC_PROMPT_MODELS.parallel_execution_model
+  return (
+    (models?.parallel_execution_model ?? unset) !== unset ||
+    !!backends?.parallel_execution_backend ||
+    !!efforts?.parallel_execution_effort
+  )
 }
 
 function makeMagicPromptModelsPreset(

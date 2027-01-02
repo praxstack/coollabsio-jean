@@ -456,7 +456,7 @@ panel: their questions are normal text and the tasks are a "Next steps" list
 (`nextStepsAsText`). In the compact view, the text of an earlier reply with tools
 stays visible when the next prompt did not use its questions or tasks
 (`nextStepsUsed`). The card groups the tasks by where
-they run ("In this session", "In parallel"). Both use `PickPanel`, which has its
+they run ("In this session", "Subagents", "Subsessions"; see below). Both use `PickPanel`, which has its
 own surface, so that the options do not look like chat text. A
 highlighted row is a picked one;
 no option of a question is picked for the user, also not a "(Recommended)" one.
@@ -466,6 +466,24 @@ there is no direct start, because it can change the tasks.
 The user picks the tasks and how they run:
 in parallel, or with "Run in this session" (menu of the start button) one by one
 in the main session.
+
+_Subagent or subsession._ A parallel task becomes a built-in subagent of the
+session's CLI when the task runs on the same backend, that backend is Claude or
+Codex, and the subagent gets the selected model and level (`subAgentFor`):
+
+- The same model and level as the session: always.
+- Claude, another level, or the newest model of a family (the Agent tool takes
+  `opus`, `sonnet`, `haiku`, `fable` and an `effort`): yes. An older or fast model,
+  a thinking level, or a custom provider: no.
+- Codex, another model or level: no, because not every Codex version accepts
+  them in `spawn_agent`.
+
+All other tasks are subsessions. "Start all as subsessions" in the start menu
+ignores the rule for one start. Jean cannot start a subagent itself: the session
+gets a message that asks for them (`subAgentSteps`). When the same start also has
+subsessions, Jean starts those directly and the message names them. Subagents
+have the permission mode of the session, so a "Files: none" task is read-only
+only by instruction. Reviewers follow the same rule.
 
 _Direct start._ `directStart` (`parallel-plan-utils.ts`) makes the arguments of
 the `start_parallel_tasks` command (`internal/mcpserver/parallel_start.go`).
@@ -489,7 +507,9 @@ the cleared tasks and says when the questions have no answer, so that the
 session does not start that work. A model can still repeat a task in a question:
 the message then says to do each item only once.
 The model, backend and effort come from the "Parallel Execution" magic prompt
-(`parallel_execution_model`, `_backend`, `_effort`); a change in the card is for
+(`parallel_execution_model`, `_backend`, `_effort`). Without a selection there
+(`hasParallelTaskModel`: default model, no backend, no effort), the tasks use the
+model of the session. A change in the card is for
 that start only. A part can have its own model in the card; "Default" follows
 the model in the "…" menu next to the buttons. The review choice there says who checks the results
 (`parallel_review_mode`): nobody (`off`), the lead (`parent`, the default), or

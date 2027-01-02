@@ -10,6 +10,7 @@ import {
   splitParallelPlan,
   splitPart,
   splitTaskIds,
+  subAgentFor,
   type DelegateAgent,
 } from './parallel-plan-utils'
 
@@ -125,6 +126,58 @@ describe('planMessage', () => {
   })
 })
 
+describe('subAgentFor', () => {
+  const run = (
+    backend: 'claude' | 'codex' | 'opencode',
+    model: string,
+    value = 'high',
+    type: 'effort' | 'thinking' = 'effort'
+  ) => ({ backend, model, reasoning: { type, value } })
+  const opus = run('claude', 'claude-opus-5-6')
+  const astra = run('codex', 'gpt-6.3-astra')
+
+  it.each([
+    ['the same model and level', opus, opus, {}],
+    [
+      'another level',
+      opus,
+      { ...opus, ...run('claude', opus.model, 'low') },
+      { effort: 'low' },
+    ],
+    [
+      'the newest model of a family',
+      opus,
+      run('claude', 'claude-sonnet-5-6'),
+      { model: 'sonnet', effort: 'high' },
+    ],
+    ['an older model', opus, run('claude', 'claude-opus-5-5'), null],
+    ['a fast model', opus, run('claude', 'claude-opus-5-6-fast'), null],
+    [
+      'a thinking level',
+      opus,
+      run('claude', 'claude-haiku-5-5', 'think', 'thinking'),
+      null,
+    ],
+    [
+      'a custom provider',
+      { ...opus, provider: 'x' },
+      run('claude', 'claude-sonnet-5-6'),
+      null,
+    ],
+    ['the same Codex model', astra, astra, {}],
+    ['another Codex level', astra, run('codex', astra.model, 'low'), null],
+    ['another backend', opus, astra, null],
+    [
+      'a CLI without subagents',
+      run('opencode', 'x/y'),
+      run('opencode', 'x/y'),
+      null,
+    ],
+  ])('with %s', (_, session, task, expected) => {
+    expect(subAgentFor(session, task)).toEqual(expected)
+  })
+})
+
 describe('splitTaskIds', () => {
   it.each([
     ['MG3 and MG2 New changes', 'MG3, MG2', 'New changes'],
@@ -193,6 +246,19 @@ describe('directStart', () => {
     ['no parts', { parallel: [] }],
   ])('leaves the start to the session with %s', (_, patch) => {
     expect(directStart({ ...work, ...patch })).toBeNull()
+  })
+
+  it('leaves the subagents to a message of the session', () => {
+    const mixed = {
+      ...work,
+      subAgents: [{ task: 'S1: fix s. Files: s.go', overrides: {} }],
+    }
+    expect(directStart(mixed)?.targets).toEqual(directStart(work)?.targets)
+    expect(directStart(mixed)?.note).not.toContain('- F3')
+    const message = ownTasksMessage(mixed)
+    expect(message).toContain('\n\n1. S1: fix s. Files: s.go\n\n')
+    expect(message).toContain('- F1: fix a. Files: a.go')
+    expect(message).toContain('Do not do these tasks now:\n\n- F3')
   })
 
   it('leaves the tasks of this session to a message of their own', () => {

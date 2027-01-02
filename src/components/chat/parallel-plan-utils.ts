@@ -1,4 +1,8 @@
-import type { ParallelReviewMode } from '@/types/preferences'
+import {
+  modelOptions,
+  type CliBackend,
+  type ParallelReviewMode,
+} from '@/types/preferences'
 import type { InlineQuestion } from './inline-question-utils'
 import { parseParallelStart } from './session-update'
 
@@ -118,19 +122,109 @@ export const PARALLEL_REVIEW_MODES: readonly {
   },
   {
     value: 'sub_sessions',
-    label: 'Sub-sessions',
+    label: 'Separate reviewers',
     description: 'One reviewer per part',
   },
 ]
 
 export type ParallelReview =
   | { mode: 'off' | 'parent' }
-  | { mode: 'sub_sessions'; reviewer: DelegateAgent }
+  | {
+      mode: 'sub_sessions'
+      reviewer: DelegateAgent
+      /** Set when the reviewers can be subagents of this session */
+      subAgent?: SubAgentOverrides | null
+    }
 
 /** What a `delegate_task` target runs on. */
 export interface DelegateAgent {
   model: string
   reasoning: { type: 'effort' | 'thinking'; value: string } | null
+}
+
+/** A model with its resolved level */
+export interface ModelRun {
+  backend: CliBackend
+  model: string
+  reasoning: DelegateAgent['reasoning']
+}
+
+/** What a subagent does not take over from its session. */
+export interface SubAgentOverrides {
+  model?: string
+  effort?: string
+}
+
+/** Backends whose CLI has subagents that Jean shows in the Subagents panel. */
+const SUB_AGENT_BACKENDS: ReadonlySet<CliBackend> = new Set(['claude', 'codex'])
+
+const CLAUDE_FAMILY_RE = /^(?:claude-)?(opus|sonnet|haiku|fable)(?:-|$)/
+
+/**
+ * The Claude subagent tool takes a family ("opus"), which is the newest model
+ * of that family. Null for a model that the family name does not select.
+ */
+function claudeFamily(model: string): string | null {
+  const family = CLAUDE_FAMILY_RE.exec(model)?.[1]
+  if (!family) return null
+  const newest = modelOptions.find(
+    ({ value }) => CLAUDE_FAMILY_RE.exec(value)?.[1] === family
+  )?.value
+  return model === family || model === newest ? family : null
+}
+
+/**
+ * How a subagent of `session` runs `task`. Null when it must be a subsession:
+ * another backend, a CLI without subagents, or a model or level that the
+ * subagent would not get. Codex subagents only take over the model and level
+ * of the session, because not every Codex version accepts others.
+ */
+export function subAgentFor(
+  session: ModelRun & { provider?: string | null },
+  task: ModelRun
+): SubAgentOverrides | null {
+  if (
+    task.backend !== session.backend ||
+    !SUB_AGENT_BACKENDS.has(task.backend)
+  ) {
+    return null
+  }
+  const sameLevel =
+    task.reasoning?.type === session.reasoning?.type &&
+    task.reasoning?.value === session.reasoning?.value
+  const sameModel = task.model === session.model
+  if (sameModel && sameLevel) return {}
+  // A custom provider maps the families to its own models
+  if (task.backend !== 'claude' || session.provider) return null
+  if (task.reasoning?.type === 'thinking') return null
+  const family = sameModel ? undefined : claudeFamily(task.model)
+  if (family === null) return null
+  return {
+    ...(family && { model: family }),
+    ...(task.reasoning && { effort: task.reasoning.value }),
+  }
+}
+
+function describeOverrides({ model, effort }: SubAgentOverrides): string {
+  const values = [
+    model && `model \`${model}\``,
+    effort && `effort \`${effort}\``,
+  ].filter(Boolean)
+  return (
+    values.join(' and ') ||
+    'the model and effort of this session (do not set them)'
+  )
+}
+
+/** "Use x for each one.", or one entry per item when they differ. */
+function modelsText(
+  descriptions: string[],
+  item: string,
+  each: string
+): string {
+  return new Set(descriptions).size === 1
+    ? `Use ${descriptions[0]} for every ${each}.`
+    : `Use these models: ${descriptions.map((text, index) => `${item} ${index + 1}: ${text}`).join('; ')}.`
 }
 
 function describeAgent({ model, reasoning }: DelegateAgent): string {
@@ -140,7 +234,10 @@ function describeAgent({ model, reasoning }: DelegateAgent): string {
   return `model \`${model}\`${level}`
 }
 
-function reviewSteps(review: ParallelReview): string[] {
+function reviewSteps(
+  review: ParallelReview,
+  helper: 'subsession' | 'subagent' = 'subsession'
+): string[] {
   switch (review.mode) {
     case 'off':
       return [
@@ -148,13 +245,21 @@ function reviewSteps(review: ParallelReview): string[] {
       ]
     case 'parent':
       return [
-        'When the results arrive, review the changes together and run the checks. Do not start sub-sessions for the review.',
+        'When the results arrive, review the changes together and run the checks. Do not start subagents or subsessions for the review.',
       ]
-    case 'sub_sessions':
+    case 'sub_sessions': {
+      const start = review.subAgent
+        ? `Start one more built-in subagent of your CLI per part that changed files, all in one message. Use ${describeOverrides(review.subAgent)} for every reviewer. Tell each reviewer not to change files.`
+        : `Start one more \`delegate_task\` call with \`executionMode\` \`plan\`, one target per part that changed files. Use ${describeAgent(review.reviewer)} for every target.`
+      const fix =
+        helper === 'subagent'
+          ? 'fix each confirmed problem'
+          : 'send each confirmed problem to the subsession that made the change with `send_chat_message`, one time only'
       return [
-        `When the results arrive, do not review the parts yourself. Start one more \`delegate_task\` call with \`executionMode\` \`plan\`, one target per part that changed files. Use ${describeAgent(review.reviewer)} for every target. Give each reviewer the goal of the part, its files, and what must be true when it is done.`,
-        'When the reviews arrive, send each confirmed problem to the sub-session that made the change with `send_chat_message`, one time only. Then check that the parts work together and run the checks.',
+        `When the results arrive, do not review the parts yourself. ${start} Give each reviewer the goal of the part, its files, and what must be true when it is done.`,
+        `When the reviews arrive, ${fix}. Then check that the parts work together and run the checks.`,
       ]
+    }
   }
 }
 
@@ -165,7 +270,10 @@ interface PickedWork {
   note?: string
   /** The message has questions and the user picked no option */
   unanswered?: boolean
+  /** For subsessions */
   parallel: { task: string; agent: DelegateAgent }[]
+  /** For subagents of this session */
+  subAgents?: { task: string; overrides: SubAgentOverrides }[]
   own: string[]
   /** Tasks that the user did not pick */
   cleared: string[]
@@ -174,6 +282,18 @@ interface PickedWork {
 
 const numbered = (tasks: string[]) =>
   tasks.map((task, index) => `${index + 1}. ${task}`).join('\n')
+
+/** The tasks for the subagents of this session. Empty without such tasks. */
+function subAgentSteps({ subAgents = [], review }: PickedWork): string[] {
+  if (subAgents.length === 0) return []
+  const models = subAgents.map(({ overrides }) => describeOverrides(overrides))
+  return [
+    'Run each of these tasks in its own built-in subagent of your CLI, not in a Jean subsession. I ask for these subagents explicitly:',
+    numbered(subAgents.map(({ task }) => task)),
+    `Start them together in one message. ${modelsText(models, 'task', 'subagent')} A subagent does not see this conversation: give it the goal, the known facts, its files and the result to report. If a task has "Files: none", tell its subagent not to change files. If two tasks change the same file, run them one after the other. If you cannot start all of them at once, start the others when one ends. Do not end your turn before all subagents are done.`,
+    ...reviewSteps(review, 'subagent'),
+  ]
+}
 
 /** What the user left out, so that the session does not start it. */
 function leftOut({ answer, note, unanswered, cleared }: PickedWork): string[] {
@@ -221,6 +341,7 @@ export interface ParallelStart {
  */
 export function directStart(work: PickedWork): ParallelStart | null {
   if (work.answer || work.note || work.parallel.length === 0) return null
+  const hasMessage = ownTasksMessage(work) !== null
   const targets: ParallelTarget[] = []
   for (const { task, agent } of work.parallel) {
     const files = partFiles(task)
@@ -240,45 +361,54 @@ export function directStart(work: PickedWork): ParallelStart | null {
   return {
     targets,
     note: [
-      `I started these sub-sessions from your next steps${work.own.length > 0 ? '' : ', and Jean did not tell you then'}. All their results have arrived now.`,
+      `I started these subsessions from your next steps${hasMessage ? '' : ', and Jean did not tell you then'}. All their results have arrived now.`,
       ...reviewSteps(work.review),
       ...(work.own.length > 0
         ? ['Then do the tasks of this session that waited for these results.']
-        : leftOut(work)),
+        : []),
+      ...(hasMessage ? [] : leftOut(work)),
     ].join('\n\n'),
   }
 }
 
 /**
- * The user message for the tasks of this session, after `directStart` started
- * the parts. Null without such tasks.
+ * The user message for the tasks and subagents of this session, after
+ * `directStart` started the parts. Null without such work.
  */
 export function ownTasksMessage(work: PickedWork): string | null {
-  if (work.own.length === 0) return null
+  const subAgents = subAgentSteps(work)
+  if (work.own.length + subAgents.length === 0) return null
   return [
-    'Do these tasks yourself in this session, one after the other. Do not start sub-sessions for them:',
-    numbered(work.own),
-    'Jean already started these other tasks in sub-sessions. Do not do them or start them again, and do not change their files while they run:',
+    ...subAgents,
+    ...(work.own.length > 0
+      ? [
+          'Do these tasks yourself in this session, one after the other. Do not start subsessions for them:',
+          numbered(work.own),
+        ]
+      : []),
+    'Jean already started these other tasks in subsessions. Do not do them or start them again, and do not change their files while they run:',
     work.parallel.map(({ task }) => `- ${task}`).join('\n'),
-    'Jean sends you all their results in one message when the last one ends. Do not wait or poll for them. If a task of this session needs these results, changes the same files, or changes the branch (merge, commit, PR), do it after that message: say that it waits, and end your turn.',
+    'Jean sends you all their results in one message when the last one ends. Do not wait or poll for them. If a task above needs these results, changes the same files, or changes the branch (merge, commit, PR), do it after that message: say that it waits, and end your turn.',
     ...leftOut(work),
   ].join('\n\n')
 }
 
 /**
  * The user message for the picked tasks. `parallel` tasks go to one
- * sub-session each, `own` tasks stay in this session. It also says what the
- * user left out, so that the session does not start it or do work twice.
+ * subsession each, `subAgents` tasks to one subagent each, and `own` tasks stay
+ * in this session. It also says what the user left out, so that the session
+ * does not start it or do work twice.
  */
 export function planMessage(work: PickedWork): string {
-  const { answer, note, parallel, own, review } = work
+  const { answer, note, parallel, subAgents = [], own, review } = work
+  const delegated = parallel.length + subAgents.length
   const blocks = answer ? [answer] : []
   if (note) {
     blocks.push(
       note,
-      ...(parallel.length + own.length > 0
+      ...(delegated + own.length > 0
         ? [
-            `The text above is my own instruction. Apply it to the tasks below${parallel.length > 0 ? ' and tell each sub-session the parts of it that it needs' : ''}. If it asks for more work, do that too.`,
+            `The text above is my own instruction. Apply it to the tasks below${delegated > 0 ? ' and tell each subsession and subagent the parts of it that it needs' : ''}. If it asks for more work, do that too.`,
           ]
         : [])
     )
@@ -286,26 +416,30 @@ export function planMessage(work: PickedWork): string {
 
   if (parallel.length > 0) {
     const models = parallel.map(({ agent }) => describeAgent(agent))
-    const useModels =
-      new Set(models).size === 1
-        ? `Use ${models[0]} for every target.`
-        : `Use these models: ${models.map((model, index) => `part ${index + 1}: ${model}`).join('; ')}.`
     blocks.push(
       'Run these parts in parallel:',
       numbered(parallel.map(({ task }) => task)),
-      `Start them with one Jean MCP \`delegate_task\` call, one target per part. ${useModels} List the files of each part, so that all parts can edit. Use absolute paths for files outside this worktree.`,
+      `Start them with one Jean MCP \`delegate_task\` call, one target per part. ${modelsText(models, 'part', 'target')} List the files of each part, so that all parts can edit. Use absolute paths for files outside this worktree.`,
       ...reviewSteps(review)
     )
   }
+  if (subAgents.length > 0) {
+    if (parallel.length > 0) {
+      blocks.push(
+        'In the same turn, after that call and before you end the turn, also start subagents.'
+      )
+    }
+    blocks.push(...subAgentSteps(work))
+  }
   if (own.length > 0) {
     blocks.push(
-      parallel.length > 0
-        ? 'Do these tasks yourself in this session, not in a sub-session. Do a task before you start the parts if a part needs its result. Do the other tasks after the results arrive:'
-        : 'Do these tasks yourself in this session, one after the other. Do not start sub-sessions for them:',
+      delegated > 0
+        ? 'Do these tasks yourself in this session, not in a subagent or subsession. Do a task before you start the parts if a part needs its result. Do the other tasks after the results arrive:'
+        : 'Do these tasks yourself in this session, one after the other. Do not start subsessions for them:',
       numbered(own)
     )
   }
-  if (answer && parallel.length + own.length > 0) {
+  if (answer && delegated + own.length > 0) {
     blocks.push(
       'Do each item only once, also when an answer and a task describe the same work. If an answer changes a task or makes it unnecessary, change or drop that task. If a task needs work from an answer, do that work first.'
     )

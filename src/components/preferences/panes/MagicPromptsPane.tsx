@@ -84,6 +84,7 @@ import {
   DEFAULT_PROVIDER_SWITCH_HANDOFF_PROMPT,
   DEFAULT_MAGIC_PROMPTS,
   DEFAULT_MAGIC_PROMPT_MODELS,
+  hasParallelTaskModel,
   DEFAULT_MAGIC_PROMPT_PROVIDERS,
   DEFAULT_MAGIC_PROMPT_BACKENDS,
   DEFAULT_MAGIC_PROMPT_EFFORTS,
@@ -2765,6 +2766,44 @@ export const MagicPromptsPane: React.FC<MagicPromptsPaneProps> = ({
                 }
               />
             )}
+            {selectedKey === 'parallel_execution' &&
+              (hasParallelTaskModel(
+                currentModels,
+                currentBackends,
+                currentEfforts
+              ) ? (
+                !isProject && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="w-full text-xs"
+                    onClick={() =>
+                      writeMagic({
+                        magic_prompt_models: {
+                          ...currentModels,
+                          parallel_execution_model:
+                            DEFAULT_MAGIC_PROMPT_MODELS.parallel_execution_model,
+                        },
+                        magic_prompt_backends: {
+                          ...currentBackends,
+                          parallel_execution_backend: null,
+                        },
+                        magic_prompt_efforts: {
+                          ...currentEfforts,
+                          parallel_execution_effort: null,
+                        },
+                      })
+                    }
+                  >
+                    Use the model of the session
+                  </Button>
+                )
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  The tasks of “Next steps” use the model of the session until
+                  you select a model here.
+                </p>
+              ))}
             {selectedKey === 'parallel_execution' && !isProject && (
               <ParallelReviewSettings />
             )}

@@ -58,6 +58,8 @@ function preferences(patch: Partial<AppPreferences> = {}): AppPreferences {
 }
 
 const queryClient = new QueryClient()
+const session = (patch: object) =>
+  queryClient.setQueryData(chatQueryKeys.session('s'), { id: 's', ...patch })
 
 const task = (text: string, patch: Partial<PlanTask> = {}): PlanTask => ({
   text,
@@ -90,6 +92,79 @@ const start = () => screen.getByRole('button', { name: 'Start 2 tasks' })
 describe('ParallelPlanCard', () => {
   beforeEach(() => {
     state.preferences = preferences()
+    // A backend without subagents: all parallel tasks are subsessions
+    session({ backend: 'opencode', selected_model: 'opencode/x' })
+  })
+
+  describe('in a session on the backend of the tasks', () => {
+    beforeEach(() => {
+      state.invoke.mockReset()
+      session({
+        backend: 'claude',
+        selected_model: 'claude-opus-5-6',
+        selected_effort_level: 'high',
+      })
+    })
+
+    it('runs them as subagents on the model of the settings', () => {
+      const onSend = renderCard(undefined, [
+        task('F1: fix a. Files: a.go'),
+        task('F2: fix b. Files: b.go'),
+      ])
+      expect(screen.getByRole('button', { name: /^Subagents/ })).toBeVisible()
+      expect(screen.queryByRole('button', { name: /^Subsessions/ })).toBeNull()
+      fireEvent.click(start())
+      expect(state.invoke).not.toHaveBeenCalled()
+      const message = onSend.mock.calls[0]?.[0]
+      expect(message).toContain(
+        'model `sonnet` and effort `low` for every subagent'
+      )
+      expect(message).not.toContain('delegate_task')
+    })
+
+    it('uses the model of the session when the settings have none', () => {
+      state.preferences = defaultPreferences
+      const onSend = renderCard()
+      fireEvent.click(start())
+      expect(onSend.mock.calls[0]?.[0]).toContain(
+        'the model and effort of this session'
+      )
+    })
+
+    it('starts a task on another backend as a subsession', async () => {
+      state.invoke.mockResolvedValue({ started: 1 })
+      const onSend = renderCard(undefined, [
+        task('F1: fix a. Files: a.go'),
+        task('F2: fix b. Files: b.go'),
+      ])
+      const [, second] = screen.getAllByRole('button', {
+        name: 'picker default',
+      })
+      if (second) fireEvent.click(second)
+      expect(screen.getByRole('button', { name: /^Subsessions/ })).toBeVisible()
+      fireEvent.click(start())
+      await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1))
+      expect(state.invoke.mock.calls[0]?.[1].targets).toEqual([
+        expect.objectContaining({ name: 'F2', model: 'gpt-6.3-astra' }),
+      ])
+      const message = onSend.mock.calls[0]?.[0]
+      expect(message).toMatch(/built-in subagent[^\n]*\n\n1\. F1: fix a/)
+      expect(message).toContain('- F2: fix b. Files: b.go')
+    })
+
+    it('starts all of them as subsessions from the menu', () => {
+      const onSend = renderCard()
+      fireEvent.keyDown(
+        screen.getByRole('button', { name: 'More ways to start' }),
+        { key: 'Enter' }
+      )
+      fireEvent.click(
+        screen.getByRole('menuitem', { name: 'Start all as subsessions' })
+      )
+      const message = onSend.mock.calls[0]?.[0]
+      expect(message).toContain('delegate_task')
+      expect(message).not.toContain('built-in subagent')
+    })
   })
 
   it('starts with the default model and effort from the settings', () => {
@@ -104,7 +179,7 @@ describe('ParallelPlanCard', () => {
 
   it('uses another model for this start only', () => {
     const onSend = renderCard()
-    fireEvent.click(screen.getByRole('button', { name: 'Sub-agent options' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Task options' }))
     fireEvent.click(
       screen.getByRole('button', { name: 'picker claude-sonnet-5-6' })
     )
@@ -135,14 +210,19 @@ describe('ParallelPlanCard', () => {
 
   it('reviews in sub-sessions on the model of the session', () => {
     state.preferences = preferences({ parallel_review_mode: 'sub_sessions' })
-    queryClient.setQueryData(chatQueryKeys.session('s'), {
-      id: 's',
+    session({
       backend: 'claude',
       selected_model: 'claude-fable-5-2',
       selected_effort_level: 'high',
     })
     const onSend = renderCard()
-    fireEvent.click(start())
+    fireEvent.keyDown(
+      screen.getByRole('button', { name: 'More ways to start' }),
+      { key: 'Enter' }
+    )
+    fireEvent.click(
+      screen.getByRole('menuitem', { name: 'Start all as subsessions' })
+    )
     const message = onSend.mock.calls[0]?.[0]
     expect(message).toContain('model `claude-sonnet-5-6` and effortLevel `low`')
     expect(message).toContain('model `claude-fable-5-2` and effortLevel `high`')
@@ -219,7 +299,7 @@ describe('ParallelPlanCard', () => {
   it('collapses the tasks and still starts the picked ones', () => {
     const onSend = renderCard()
     fireEvent.click(screen.getByRole('button', { name: /^F1/ }))
-    const toggle = screen.getByRole('button', { name: /^In parallel/ })
+    const toggle = screen.getByRole('button', { name: /^Subsessions/ })
     fireEvent.click(toggle)
     expect(screen.queryByRole('button', { name: /^F2/ })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Start 1 task' }))
