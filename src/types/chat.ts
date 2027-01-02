@@ -1510,7 +1510,7 @@ export interface SubAgent {
   label?: string
   /** Model the agent runs on, when the backend reports one */
   model?: string
-  /** Number of tool calls the agent made (Claude only) */
+  /** Number of tool calls the agent made */
   toolCount?: number
   /** Context tokens of the agent's latest API call (Claude only) */
   tokens?: number
@@ -1522,7 +1522,9 @@ export interface SubAgent {
   report?: string
   /** Tool calls shown in the expanded detail view */
   toolCalls?: ToolCall[]
-  /** `sub_tool_count` of the Task/Agent tool call */
+  /** Tool call that the agent's own calls belong to, when it is not `id` */
+  toolCallId?: string
+  /** `sub_tool_count` of that tool call */
   subToolCount?: number
   /** All turn tool calls, to resolve nested Claude Task/Agent sub-tools */
   allToolCalls?: ToolCall[]

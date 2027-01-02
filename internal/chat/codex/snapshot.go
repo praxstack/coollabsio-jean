@@ -94,8 +94,33 @@ func isConversationItem(normalized any) bool {
 	return itemType != "user_message" && itemType != "hook_prompt"
 }
 
+// itemFinished reports that a snapshot item will not change any more. An item
+// without a status counts as finished.
+func itemFinished(turn, item any) bool {
+	return jv.StrOr(turn, "status", "") != "inProgress" || jv.StrOr(item, "status", "") != "inProgress"
+}
+
+// itemHistoryLines are the run-log lines of a snapshot item: item.started,
+// and item.completed when it finished. A running item completes with its own
+// event, which has the output.
+func itemHistoryLines(item any, finished bool, agentThreadID string) []string {
+	types := []string{"item.started"}
+	if finished {
+		types = append(types, "item.completed")
+	}
+	lines := make([]string, 0, len(types))
+	for _, lineType := range types {
+		line := map[string]any{"type": lineType, "item": item}
+		if agentThreadID != "" {
+			line["agent_thread_id"] = agentThreadID
+		}
+		lines = append(lines, jv.Marshal(line))
+	}
+	return lines
+}
+
 // snapshotHistoryLines converts the recovery turn's items to run-log lines
-// (item.started + item.completed each), then turn.failed or, when asked and
+// (itemHistoryLines), then turn.failed or, when asked and
 // the turn completed, the result marker.
 func snapshotHistoryLines(snapshot any, preferredTurnID string, includeResultMarker bool) []string {
 	turn := selectRecoveryTurn(snapshot, preferredTurnID)
@@ -108,9 +133,7 @@ func snapshotHistoryLines(snapshot any, preferredTurnID string, includeResultMar
 		if !isConversationItem(normalized) {
 			continue
 		}
-		lines = append(lines,
-			jv.Marshal(map[string]any{"type": "item.started", "item": normalized}),
-			jv.Marshal(map[string]any{"type": "item.completed", "item": normalized}))
+		lines = append(lines, itemHistoryLines(normalized, itemFinished(turn, normalized), "")...)
 	}
 	switch jv.StrOr(turn, "status", "") {
 	case "failed":
@@ -156,11 +179,15 @@ func textItemOf(line string) (textItemKey, string, bool) {
 	return textItemKey{itemType, text}, jv.StrOr(item, "id", ""), true
 }
 
-// appendSnapshotToHistoryFile appends the snapshot's lines to the run log,
-// skipping lines already there and text items already written under
-// another id (snapshots use synthetic item-N ids, live lines real ones).
+// appendSnapshotToHistoryFile appends the snapshot's lines to the run log.
 func appendSnapshotToHistoryFile(outputFile string, snapshot any, preferredTurnID string, includeResultMarker bool) error {
-	lines := snapshotHistoryLines(snapshot, preferredTurnID, includeResultMarker)
+	return appendHistoryLines(outputFile, snapshotHistoryLines(snapshot, preferredTurnID, includeResultMarker))
+}
+
+// appendHistoryLines appends recovered lines to the run log, skipping lines
+// already there and text items already written under another id (snapshots
+// use synthetic item-N ids, live lines real ones).
+func appendHistoryLines(outputFile string, lines []string) error {
 	if len(lines) == 0 {
 		return nil
 	}

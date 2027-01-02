@@ -96,7 +96,7 @@ func TestPreviewToolOutputs(t *testing.T) {
 }
 
 func TestHoldBackSubagentCalls(t *testing.T) {
-	out, agent, nested := "out", "agent", "nested"
+	out, agent, nested, codex := "out", "agent", "nested", "codex"
 	calls := []ToolCall{
 		{ID: "top", Name: "Bash", Output: &out},
 		{ID: "agent", Name: "Agent"},
@@ -107,6 +107,8 @@ func TestHoldBackSubagentCalls(t *testing.T) {
 		{ID: "nested", Name: "Agent", ParentToolUseID: &agent},
 		{ID: "grandchild", Name: "Read", Output: &out, ParentToolUseID: &nested},
 		{ID: "orphan", Name: "Bash", Output: &out, ParentToolUseID: &out},
+		{ID: "codex", Name: "SpawnAgent", Output: &out},
+		{ID: "codexchild", Name: "Bash", Output: &out, ParentToolUseID: &codex},
 	}
 	msg := ChatMessage{ToolCalls: calls}
 	for _, c := range calls {
@@ -114,7 +116,7 @@ func TestHoldBackSubagentCalls(t *testing.T) {
 	}
 	HoldBackSubagentCalls(&msg)
 
-	want := []string{"top", "agent", "running", "edit", "secret", "nested", "orphan"}
+	want := []string{"top", "agent", "running", "edit", "secret", "nested", "orphan", "codex"}
 	var ids, blocks []string
 	counts := map[string]int{}
 	for _, c := range msg.ToolCalls {
@@ -129,7 +131,7 @@ func TestHoldBackSubagentCalls(t *testing.T) {
 	if !slices.Equal(ids, want) || !slices.Equal(blocks, want) {
 		t.Fatalf("calls = %v, blocks = %v", ids, blocks)
 	}
-	if len(counts) != 2 || counts["agent"] != 5 || counts["nested"] != 1 {
+	if len(counts) != 3 || counts["codex"] != 1 || counts["agent"] != 5 || counts["nested"] != 1 {
 		t.Fatalf("counts = %v", counts)
 	}
 	if calls[1].SubToolCount != 0 || calls[2].ID != "child" {

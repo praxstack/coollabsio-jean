@@ -85,9 +85,16 @@ func ParseRunToMessage(lines []string, run *model.RunEntry) (model.ChatMessage, 
 		return firstID == itemID || strings.HasPrefix(firstID, "item-") || strings.HasPrefix(itemID, "item-")
 	}
 
+	agents := AgentCalls{}
+	parent := "" // the agent call of the current line, for a sub-agent's line
 	addTool := func(id, name string, input any, output *string) {
-		toolCalls = append(toolCalls, model.ToolCall{ID: id, Name: name, Input: jv.ToValue(input), Output: output})
-		blocks = append(blocks, model.ToolUseBlock(id))
+		if findTool(toolCalls, id) != nil {
+			return // recovery wrote the item again from a snapshot
+		}
+		toolCalls = append(toolCalls, model.ToolCall{ID: id, Name: name, Input: jv.ToValue(input), Output: output, ParentToolUseID: core.OptionalString(parent)})
+		if parent == "" {
+			blocks = append(blocks, model.ToolUseBlock(id))
+		}
 	}
 
 	for _, line := range lines {
@@ -99,6 +106,12 @@ func ParseRunToMessage(lines []string, run *model.RunEntry) (model.ChatMessage, 
 			continue
 		}
 		turnID := jv.StrOr(msg, "turn_id", "")
+		parent = ""
+		if agentThreadID, ok := jv.Str(msg, "agent_thread_id"); ok {
+			if parent = agents[agentThreadID]; parent == "" {
+				continue
+			}
+		}
 
 		switch jv.StrOr(msg, "type", "") {
 		case "steered_user_message":
@@ -137,6 +150,8 @@ func ParseRunToMessage(lines []string, run *model.RunEntry) (model.ChatMessage, 
 			itemType := jv.StrOr(item, "type", "")
 			itemID := jv.StrOr(item, "id", "")
 			switch itemType {
+			case "sub_agent_activity":
+				agents.Note(item, itemID) // the call follows on completion
 			case "plan":
 				if !isPlanMode {
 					continue
@@ -159,7 +174,7 @@ func ParseRunToMessage(lines []string, run *model.RunEntry) (model.ChatMessage, 
 				if !jv.Has(item, "changes") {
 					changes = []any{}
 				}
-				UpsertFileChangeToolCall(&toolCalls, &blocks, pendingToolIDs, itemID, changes)
+				UpsertFileChangeToolCall(&toolCalls, &blocks, pendingToolIDs, itemID, changes, parent)
 			case "mcp_tool_call":
 				server := jv.StrOr(item, "server", "unknown")
 				tool := jv.StrOr(item, "tool", "unknown")
@@ -171,6 +186,7 @@ func ParseRunToMessage(lines []string, run *model.RunEntry) (model.ChatMessage, 
 			case "collab_tool_call":
 				toolID := toolIDFor(itemID)
 				addTool(toolID, NormalizeCollabToolName(jv.StrOr(item, "tool", "unknown")), item, nil)
+				agents.Note(item, toolID)
 				if itemID != "" {
 					pendingToolIDs[itemID] = toolID
 				}
@@ -194,7 +210,7 @@ func ParseRunToMessage(lines []string, run *model.RunEntry) (model.ChatMessage, 
 			if !jv.Has(msg, "changes") {
 				changes = []any{}
 			}
-			UpsertFileChangeToolCall(&toolCalls, &blocks, pendingToolIDs, jv.StrOr(msg, "item_id", ""), changes)
+			UpsertFileChangeToolCall(&toolCalls, &blocks, pendingToolIDs, jv.StrOr(msg, "item_id", ""), changes, parent)
 
 		case "item.completed":
 			item := NormalizeItemTypes(jv.Get(msg, "item"))
@@ -275,15 +291,20 @@ func ParseRunToMessage(lines []string, run *model.RunEntry) (model.ChatMessage, 
 			case "collab_tool_call":
 				output := CollabToolOutput(item)
 				if toolID := takePending(); toolID != "" {
+					agents.Note(item, toolID)
 					if tc := findTool(toolCalls, toolID); tc != nil {
 						tc.Output = &output
 						tc.Input = jv.ToValue(item)
 					}
 				}
 			case "sub_agent_activity":
-				if name, input, ok := SubAgentActivityTool(item); ok {
+				if IsAgentCompleted(item) {
+					CompleteAgent(toolCalls, item)
+				} else if name, input, ok := SubAgentActivityTool(item); ok {
 					completed := "completed"
-					addTool(toolIDFor(itemID), name, input, &completed)
+					toolID := toolIDFor(itemID)
+					addTool(toolID, name, input, &completed)
+					agents.Note(item, toolID)
 				}
 			case "web_search", "image_generation", "image_view", "context_compaction":
 				input := InformationalToolInput(itemType, item)

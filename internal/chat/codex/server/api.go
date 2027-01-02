@@ -34,6 +34,9 @@ type Event struct {
 	Method   string // Notification, ServerRequest
 	Params   any    // Notification, ServerRequest
 	Snapshot any    // Reconnected
+	// ThreadID is the thread the message names, "" for none. It differs from
+	// the registered thread for a message of a sub-agent.
+	ThreadID string
 }
 
 // ErrTimeout is returned by Mailbox.RecvTimeout when no event arrived in time.

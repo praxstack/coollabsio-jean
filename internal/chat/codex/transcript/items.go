@@ -213,6 +213,78 @@ func SubAgentActivityTool(item any) (name string, input map[string]any, ok bool)
 	return name, input, true
 }
 
+// AgentThreadIDs are the sub-agent threads that a collab or subAgentActivity
+// item names.
+func AgentThreadIDs(item any) []string {
+	var ids []string
+	if id, ok := jv.AsStr(jv.First(item, "agent_thread_id", "agentThreadId")); ok && id != "" {
+		ids = append(ids, id)
+	}
+	receivers, _ := jv.AsArr(jv.First(item, "receiver_thread_ids", "receiverThreadIds"))
+	for _, receiver := range receivers {
+		if id, ok := jv.AsStr(receiver); ok && id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// AgentCalls maps a sub-agent thread to the tool call that its own calls
+// belong to: the first call of the turn that names the thread.
+type AgentCalls map[string]string
+
+// Note records the sub-agents of a collab or sub_agent_activity item.
+func (a AgentCalls) Note(item any, toolID string) {
+	if toolID == "" || IsAgentCompleted(item) {
+		return
+	}
+	for _, threadID := range AgentThreadIDs(item) {
+		if _, ok := a[threadID]; !ok {
+			a[threadID] = toolID
+		}
+	}
+}
+
+// IsSubAgentToolItem reports whether an item of a sub-agent thread is shown
+// under the sub-agent. Its messages, reasoning, plans and compaction are not.
+func IsSubAgentToolItem(itemType string) bool {
+	switch itemType {
+	case "command_execution", "file_change", "mcp_tool_call", "collab_tool_call", "sub_agent_activity",
+		"web_search", "image_generation", "image_view", "dynamic_tool_call":
+		return true
+	}
+	return false
+}
+
+// IsAgentCompleted reports a sub_agent_activity item that says that the
+// sub-agent finished (Codex 0.180; older versions never say it).
+func IsAgentCompleted(item any) bool {
+	return jv.StrOr(item, "type", "") == "sub_agent_activity" && jv.StrOr(item, "kind", "") == "completed"
+}
+
+// CompleteAgent marks the sub-agent of a completed item as completed on the
+// last call that names it, and returns that call. nil when nothing changed.
+func CompleteAgent(toolCalls []model.ToolCall, item any) *model.ToolCall {
+	threadID, ok := jv.Str(item, "agent_thread_id")
+	if !ok {
+		return nil
+	}
+	for i := len(toolCalls) - 1; i >= 0; i-- {
+		input := Input(&toolCalls[i])
+		state, ok := jv.Get(jv.First(input, "agents_states", "agentsStates"), threadID).(map[string]any)
+		if !ok {
+			continue
+		}
+		if !agentStatusIsUnsettled(jv.StrOr(state, "status", "")) {
+			return nil
+		}
+		state["status"] = "completed"
+		toolCalls[i].Input = jv.ToValue(input)
+		return &toolCalls[i]
+	}
+	return nil
+}
+
 func agentStatusIsUnsettled(status string) bool {
 	switch status {
 	case "", "running", "pendingInit", "pending_init":
@@ -222,8 +294,8 @@ func agentStatusIsUnsettled(status string) bool {
 }
 
 // SettleFinishedAgents marks the unsettled sub-agents of a finished run
-// completed (or interrupted for cancelled and crashed runs): Codex has no
-// completed kind for subAgentActivity. Running and resumable runs are left
+// completed (or interrupted for cancelled and crashed runs): Codex before
+// 0.180 has no completed kind for subAgentActivity. Running and resumable runs are left
 // alone.
 func SettleFinishedAgents(toolCalls []model.ToolCall, run *model.RunEntry) {
 	var terminal string
@@ -310,8 +382,9 @@ func FormatUserError(errorMsg string) string {
 
 // UpsertFileChangeToolCall sets the changes of the FileChange tool of
 // itemID, adding the tool when missing, and remembers it as pending. It
-// returns the tool id (a new UUID when itemID is "").
-func UpsertFileChangeToolCall(toolCalls *[]model.ToolCall, blocks *[]model.ContentBlock, pendingToolIDs map[string]string, itemID string, changes any) string {
+// returns the tool id (a new UUID when itemID is ""). A call of a sub-agent
+// (parent is its agent's call) is no block of the reply.
+func UpsertFileChangeToolCall(toolCalls *[]model.ToolCall, blocks *[]model.ContentBlock, pendingToolIDs map[string]string, itemID string, changes any, parent string) string {
 	toolID := itemID
 	if toolID == "" {
 		toolID = core.NewUUID()
@@ -319,8 +392,10 @@ func UpsertFileChangeToolCall(toolCalls *[]model.ToolCall, blocks *[]model.Conte
 	if tool := findTool(*toolCalls, toolID); tool != nil {
 		tool.Input = jv.ToValue(changes)
 	} else {
-		*toolCalls = append(*toolCalls, model.ToolCall{ID: toolID, Name: "FileChange", Input: jv.ToValue(changes)})
-		*blocks = append(*blocks, model.ToolUseBlock(toolID))
+		*toolCalls = append(*toolCalls, model.ToolCall{ID: toolID, Name: "FileChange", Input: jv.ToValue(changes), ParentToolUseID: core.OptionalString(parent)})
+		if parent == "" {
+			*blocks = append(*blocks, model.ToolUseBlock(toolID))
+		}
 	}
 	if itemID != "" {
 		pendingToolIDs[itemID] = toolID

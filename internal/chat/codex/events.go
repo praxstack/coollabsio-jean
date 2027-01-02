@@ -32,6 +32,7 @@ type turnState struct {
 	toolCalls      []model.ToolCall
 	blocks         []model.ContentBlock
 	pendingToolIDs map[string]string
+	agents         transcript.AgentCalls
 	usage          *model.UsageData
 
 	completed                     bool
@@ -48,7 +49,7 @@ func newTurnState(rt *core.Runtime, sessionID, worktreeID, runID, threadID strin
 	return &turnState{
 		rt: rt, sessionID: sessionID, worktreeID: worktreeID, runID: runID,
 		events: backend.NewEvents(rt, sessionID, worktreeID), isPlanMode: isPlanMode,
-		threadID: threadID, pendingToolIDs: map[string]string{},
+		threadID: threadID, pendingToolIDs: map[string]string{}, agents: transcript.AgentCalls{},
 		chunk: proc.NewChunkCoalescer(), thinking: proc.NewChunkCoalescer(),
 	}
 }
@@ -87,16 +88,32 @@ func toolIDOrNew(itemID string) string {
 	return itemID
 }
 
+// addTool records a tool call. A call of a sub-agent (parent is its agent's
+// call) is no block of the reply.
+func (s *turnState) addTool(call model.ToolCall, parent string) {
+	call.ParentToolUseID = core.OptionalString(parent)
+	s.toolCalls = append(s.toolCalls, call)
+	if parent == "" {
+		s.blocks = append(s.blocks, model.ToolUseBlock(call.ID))
+	}
+}
+
+// showTool emits a tool call and, for a call of the reply, its block.
+func (s *turnState) showTool(toolID, name string, input model.Value, parent string) {
+	s.events.ToolUse(toolID, name, input, parent)
+	if parent == "" {
+		s.events.ToolBlock(toolID)
+	}
+}
+
 // startTool records a started tool item and shows it.
-func (s *turnState) startTool(itemID, toolID, name string, input any) {
+func (s *turnState) startTool(itemID, toolID, name string, input any, parent string) {
 	value := jv.ToValue(input)
-	s.toolCalls = append(s.toolCalls, model.ToolCall{ID: toolID, Name: name, Input: value})
-	s.blocks = append(s.blocks, model.ToolUseBlock(toolID))
+	s.addTool(model.ToolCall{ID: toolID, Name: name, Input: value}, parent)
 	if itemID != "" {
 		s.pendingToolIDs[itemID] = toolID
 	}
-	s.events.ToolUse(toolID, name, value, "")
-	s.events.ToolBlock(toolID)
+	s.showTool(toolID, name, value, parent)
 }
 
 // finishTool sets the output of a pending tool item and emits its result.
@@ -164,8 +181,29 @@ func strPtrOf(v any, key string) *string {
 	return nil
 }
 
+// isSubAgentToolEvent reports whether a notification of a sub-agent thread is
+// shown and logged. The others (its text, turn end, usage, errors) must not
+// reach the code that handles the session's own thread.
+func isSubAgentToolEvent(method string, params any) bool {
+	switch method {
+	case "item/started", "item/completed":
+		return transcript.IsSubAgentToolItem(jv.StrOr(transcript.NormalizeItemTypes(jv.Get(params, "item")), "type", ""))
+	case "item/fileChange/patchUpdated":
+		return true
+	}
+	return false
+}
+
 // handleNotification maps one app-server notification to Jean events.
-func (s *turnState) handleNotification(method string, params any) {
+// agentThreadID is the sub-agent thread it came from, "" for the session's
+// own thread.
+func (s *turnState) handleNotification(method string, params any, agentThreadID string) {
+	parent := ""
+	if agentThreadID != "" {
+		if parent = s.agents[agentThreadID]; parent == "" {
+			return
+		}
+	}
 	// Text deltas flush only thinking (and vice versa) so same-type deltas
 	// keep coalescing; every other notification flushes both.
 	switch method {
@@ -221,7 +259,7 @@ func (s *turnState) handleNotification(method string, params any) {
 			s.upsertPlan(toolID, strPtrOf(item, "text"), nil, nil, nil, false)
 			return
 		}
-		s.itemStarted(item)
+		s.itemStarted(item, parent)
 
 	case "item/completed":
 		item := transcript.NormalizeItemTypes(jv.Get(params, "item"))
@@ -252,15 +290,15 @@ func (s *turnState) handleNotification(method string, params any) {
 				}
 			}
 		}
-		s.itemCompleted(item)
+		s.itemCompleted(item, parent)
 
 	case "item/fileChange/patchUpdated":
 		changes := jv.Get(params, "changes")
 		if !jv.Has(params, "changes") {
 			changes = []any{}
 		}
-		toolID := transcript.UpsertFileChangeToolCall(&s.toolCalls, &s.blocks, s.pendingToolIDs, jv.StrOr(params, "itemId", ""), changes)
-		s.events.ToolUse(toolID, "FileChange", jv.ToValue(changes), "")
+		toolID := transcript.UpsertFileChangeToolCall(&s.toolCalls, &s.blocks, s.pendingToolIDs, jv.StrOr(params, "itemId", ""), changes, parent)
+		s.events.ToolUse(toolID, "FileChange", jv.ToValue(changes), parent)
 
 	case "item/commandExecution/outputDelta", "item/fileChange/outputDelta":
 		// item/completed carries the aggregated output.
@@ -344,30 +382,34 @@ func jsonOutput(v any) string {
 }
 
 // itemStarted handles an "item.started" event.
-func (s *turnState) itemStarted(item any) {
+func (s *turnState) itemStarted(item any, parent string) {
 	itemType := jv.StrOr(item, "type", "")
 	itemID := jv.StrOr(item, "id", "")
 	switch itemType {
 	case "command_execution":
-		s.startTool(itemID, toolIDOrNew(itemID), "Bash", map[string]any{"command": jv.StrOr(item, "command", "")})
+		s.startTool(itemID, toolIDOrNew(itemID), "Bash", map[string]any{"command": jv.StrOr(item, "command", "")}, parent)
 	case "file_change":
 		changes := jv.Get(item, "changes")
 		if !jv.Has(item, "changes") {
 			changes = []any{}
 		}
-		toolID := transcript.UpsertFileChangeToolCall(&s.toolCalls, &s.blocks, s.pendingToolIDs, itemID, changes)
-		s.events.ToolUse(toolID, "FileChange", jv.ToValue(changes), "")
-		s.events.ToolBlock(toolID)
+		toolID := transcript.UpsertFileChangeToolCall(&s.toolCalls, &s.blocks, s.pendingToolIDs, itemID, changes, parent)
+		s.showTool(toolID, "FileChange", jv.ToValue(changes), parent)
 	case "mcp_tool_call":
 		name := fmt.Sprintf("mcp:%s:%s", jv.StrOr(item, "server", "unknown"), jv.StrOr(item, "tool", "unknown"))
-		s.startTool(itemID, toolIDOrNew(itemID), name, jv.Get(item, "arguments"))
+		s.startTool(itemID, toolIDOrNew(itemID), name, jv.Get(item, "arguments"), parent)
 	case "collab_tool_call":
 		name := transcript.NormalizeCollabToolName(jv.StrOr(item, "tool", "unknown"))
-		s.startTool(itemID, toolIDOrNew(itemID), name, item)
+		toolID := toolIDOrNew(itemID)
+		s.startTool(itemID, toolID, name, item, parent)
+		s.agents.Note(item, toolID)
+	case "sub_agent_activity":
+		// The call follows on completion.
+		s.agents.Note(item, itemID)
 	case "todo_list":
-		s.startTool(itemID, toolIDOrNew(itemID), "CodexTodoList", item)
+		s.startTool(itemID, toolIDOrNew(itemID), "CodexTodoList", item, parent)
 	case "dynamic_tool_call":
-		s.startTool(itemID, toolIDOrNew(itemID), "DynamicToolCall:"+jv.StrOr(item, "tool", "unknown"), jv.Get(item, "arguments"))
+		s.startTool(itemID, toolIDOrNew(itemID), "DynamicToolCall:"+jv.StrOr(item, "tool", "unknown"), jv.Get(item, "arguments"), parent)
 	case "agent_message", "reasoning", "user_message", "hook_prompt", "entered_review_mode", "exited_review_mode":
 		// Handled on completion or by their delta events.
 	case "plan":
@@ -378,8 +420,15 @@ func (s *turnState) itemStarted(item any) {
 			s.events.Compacting(true)
 		}
 		// Show the UI-facing fields, not the bare envelope.
-		s.startTool(itemID, toolIDOrNew(itemID), informationalName(itemType), transcript.InformationalToolInput(itemType, item))
+		s.startTool(itemID, toolIDOrNew(itemID), informationalName(itemType), transcript.InformationalToolInput(itemType, item), parent)
 	}
+}
+
+func optional(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 func informationalName(itemType string) string {
@@ -390,7 +439,7 @@ func informationalName(itemType string) string {
 }
 
 // itemCompleted handles an "item.completed" event.
-func (s *turnState) itemCompleted(item any) {
+func (s *turnState) itemCompleted(item any, parent string) {
 	itemType := jv.StrOr(item, "type", "")
 	itemID := jv.StrOr(item, "id", "")
 	switch itemType {
@@ -420,8 +469,15 @@ func (s *turnState) itemCompleted(item any) {
 	case "mcp_tool_call":
 		s.finishTool(itemID, transcript.MCPToolOutput(item), nil)
 	case "collab_tool_call":
+		s.agents.Note(item, s.pendingToolIDs[itemID])
 		s.finishTool(itemID, transcript.CollabToolOutput(item), item)
 	case "sub_agent_activity":
+		if transcript.IsAgentCompleted(item) {
+			if tc := transcript.CompleteAgent(s.toolCalls, item); tc != nil {
+				s.events.ToolUse(tc.ID, tc.Name, tc.Input, optional(tc.ParentToolUseID))
+			}
+			return
+		}
 		name, input, ok := transcript.SubAgentActivityTool(item)
 		if !ok {
 			return
@@ -432,12 +488,11 @@ func (s *turnState) itemCompleted(item any) {
 			tc.Input = value
 		} else {
 			completed := "completed"
-			s.toolCalls = append(s.toolCalls, model.ToolCall{ID: toolID, Name: name, Input: value, Output: &completed})
-			s.blocks = append(s.blocks, model.ToolUseBlock(toolID))
+			s.addTool(model.ToolCall{ID: toolID, Name: name, Input: value, Output: &completed}, parent)
 		}
-		s.events.ToolUse(toolID, name, value, "")
+		s.agents.Note(item, toolID)
 		// Without a tool block the live message falls back to the raw tool list.
-		s.events.ToolBlock(toolID)
+		s.showTool(toolID, name, value, parent)
 		s.events.ToolResult(toolID, "completed", nil)
 	case "web_search", "image_generation", "image_view", "context_compaction":
 		if itemType == "context_compaction" {
@@ -464,11 +519,10 @@ func (s *turnState) itemCompleted(item any) {
 				out := output
 				tc.Output = &out
 			}
-			s.toolCalls = append(s.toolCalls, tc)
-			s.blocks = append(s.blocks, model.ToolUseBlock(toolID))
+			s.addTool(tc, parent)
 		}
 		// Re-emit so the live UI gets the enriched input.
-		s.events.ToolUse(toolID, name, input, "")
+		s.events.ToolUse(toolID, name, input, parent)
 		if output != "" {
 			s.events.ToolResult(toolID, output, nil)
 		}
@@ -487,8 +541,15 @@ func (s *turnState) itemCompleted(item any) {
 }
 
 // notificationToHistoryLine converts a notification to the exec-format JSONL
-// line the run log keeps ("" for none).
-func notificationToHistoryLine(method string, params any) string {
+// line the run log keeps ("" for none). agentThreadID marks the line of a
+// sub-agent, "" for the session's own thread.
+func notificationToHistoryLine(method string, params any, agentThreadID string) string {
+	markAgent := func(line map[string]any) map[string]any {
+		if agentThreadID != "" {
+			line["agent_thread_id"] = agentThreadID
+		}
+		return line
+	}
 	withTurnID := func(line map[string]any) string {
 		// turnId lets plan items merge with turn.plan_updated on reload.
 		if jv.Has(params, "turnId") {
@@ -539,13 +600,13 @@ func notificationToHistoryLine(method string, params any) string {
 		if method == "item/completed" {
 			lineType = "item.completed"
 		}
-		return withTurnID(map[string]any{"type": lineType, "item": transcript.NormalizeItemTypes(jv.Get(params, "item"))})
+		return withTurnID(markAgent(map[string]any{"type": lineType, "item": transcript.NormalizeItemTypes(jv.Get(params, "item"))}))
 	case "item/fileChange/patchUpdated":
-		return jv.Marshal(map[string]any{
+		return jv.Marshal(markAgent(map[string]any{
 			"type":    "item.file_change.patch_updated",
 			"item_id": jv.Get(params, "itemId"),
 			"changes": orDefault("changes", []any{}),
-		})
+		}))
 	case "item/plan/delta":
 		return jv.Marshal(map[string]any{
 			"type":    "item.plan.delta",

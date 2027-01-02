@@ -294,7 +294,7 @@ func executeViaServer(rt *core.Runtime, p turnParams) (codexResponse, error) {
 		return codexResponse{}, fmt.Errorf("Failed to start turn: %v", err)
 	}
 
-	resp := processTurnEvents(rt, p.sessionID, p.worktreeID, p.runID, threadID, p.outputFile, isPlanMode, isBuildMode, isYoloMode, mailbox, 0, "")
+	resp := processTurnEvents(rt, p.sessionID, p.worktreeID, p.runID, threadID, p.outputFile, isPlanMode, isBuildMode, isYoloMode, mailbox, 0, "", nil)
 
 	server.UnregisterSession(threadID)
 	registry.UnregisterCodexTurn(p.sessionID)
@@ -354,8 +354,12 @@ func (h historyWriter) close() {
 // processTurnEvents streams the thread's events until its turn ends,
 // writing the run log and emitting Jean events. pollInterval > 0 polls
 // thread/read when no event arrives for that long (recovered turns).
-func processTurnEvents(rt *core.Runtime, sessionID, worktreeID, runID, threadID, outputFile string, isPlanMode, isBuildMode, isYoloMode bool, mailbox *server.Mailbox, pollInterval time.Duration, recoveryTurnID string) codexResponse {
+// snapshot is the thread/resume answer of a recovered turn, else nil.
+func processTurnEvents(rt *core.Runtime, sessionID, worktreeID, runID, threadID, outputFile string, isPlanMode, isBuildMode, isYoloMode bool, mailbox *server.Mailbox, pollInterval time.Duration, recoveryTurnID string, snapshot any) codexResponse {
 	s := newTurnState(rt, sessionID, worktreeID, runID, threadID, isPlanMode)
+	if snapshot != nil {
+		s.reattachSubAgents(threadID, outputFile, snapshot, recoveryTurnID)
+	}
 	history := openHistory(outputFile)
 	defer history.close()
 	recoveredConnection := false
@@ -415,8 +419,15 @@ loop:
 
 		switch event.Kind {
 		case server.Notification:
-			history.writeLine(notificationToHistoryLine(event.Method, event.Params))
-			s.handleNotification(event.Method, event.Params)
+			if event.ThreadID != "" && event.ThreadID != threadID {
+				if isSubAgentToolEvent(event.Method, event.Params) {
+					history.writeLine(notificationToHistoryLine(event.Method, event.Params, event.ThreadID))
+					s.handleNotification(event.Method, event.Params, event.ThreadID)
+				}
+				continue
+			}
+			history.writeLine(notificationToHistoryLine(event.Method, event.Params, ""))
+			s.handleNotification(event.Method, event.Params, "")
 			if event.Method == "turn/started" {
 				if turnID, ok := jv.AsStr(jv.Path(event.Params, "turn", "id")); ok {
 					recoveryTurnID = turnID
@@ -446,9 +457,11 @@ loop:
 				if err := appendSnapshotToHistoryFile(outputFile, event.Snapshot, recoveryTurnID, disposition == dispositionIdle); err != nil {
 					log.Printf("Failed to backfill Codex reconnect snapshot: %v", err)
 				}
+				backfillSubAgents(outputFile, readSubAgents(threadID, event.Snapshot, recoveryTurnID, "thread/read"))
 			}
 			switch disposition {
 			case dispositionActive:
+				s.reattachSubAgents(threadID, outputFile, event.Snapshot, recoveryTurnID)
 				continue
 			case dispositionIdle:
 				s.completed = true

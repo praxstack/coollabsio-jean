@@ -343,3 +343,24 @@ func TestIdleTimerIsSupersededByLaterUsage(t *testing.T) {
 		t.Fatalf("usage count = %d", n)
 	}
 }
+
+func TestNestedSubAgentMessagesReachTheSessionOfTheirRoot(t *testing.T) {
+	sessions, pending := newActiveSessions(), newPendingRequests()
+	ctx, mailbox := session("root")
+	sessions.put("root", ctx)
+	for _, line := range []string{
+		`{"method":"item/started","params":{"threadId":"stranger","item":{"type":"subAgentActivity","agentThreadId":"lost"}}}`,
+		`{"method":"item/started","params":{"threadId":"root","item":{"type":"subAgentActivity","agentThreadId":"child"}}}`,
+		`{"method":"item/completed","params":{"threadId":"child","item":{"type":"collabAgentToolCall","receiverThreadIds":["grandchild","root"]}}}`,
+		`{"method":"item/started","params":{"threadId":"lost","item":{}}}`,
+		`{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"grandchild"}}`,
+	} {
+		handleServerLine(line, pending, sessions)
+	}
+	for _, want := range []string{"root", "child", "grandchild"} {
+		ev, err := mailbox.RecvTimeout(time.Second)
+		if err != nil || ev.ThreadID != want {
+			t.Fatalf("want an event of %s, got %+v, %v", want, ev, err)
+		}
+	}
+}

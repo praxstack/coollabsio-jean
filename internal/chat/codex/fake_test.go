@@ -54,6 +54,7 @@ func fakeExec(args []string) int {
 // turn whose shape depends on the prompt text:
 //   - "plan": a plan item and a final answer
 //   - "fail": a failed turn
+//   - "agent": a sub-agent runs a command that needs the user's approval
 //   - "ask": a command only the user can approve
 //   - anything else: an embedded-CLI command Jean approves itself
 //
@@ -107,6 +108,23 @@ func fakeAppServer() int {
 				send(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -1, "message": "thread not found"}})
 				continue
 			}
+			switch jv.StrOr(params, "threadId", "") {
+			case "thr-agents": // its sub-agent still runs
+				reply(id, `{"thread":{"status":{"type":"active"},"turns":[{"id":"turn-1","status":"inProgress","items":[
+					{"id":"spawn-1","type":"subAgentActivity","kind":"started","agentThreadId":"thr-child","agentPath":"/root/lister"}]}]}}`)
+				continue
+			case "thr-child":
+				reply(id, `{"thread":{"status":{"type":"active"},"turns":[
+					{"id":"child-old","rootTurnId":"turn-0","status":"completed","items":[{"id":"old","type":"commandExecution","command":"old","status":"completed"}]},
+					{"id":"child-turn","rootTurnId":"turn-1","status":"inProgress","items":[
+						{"id":"missed","type":"commandExecution","command":"ls","status":"completed","aggregatedOutput":"bin"},
+						{"id":"running","type":"commandExecution","command":"make","status":"inProgress"}]}]}}`)
+				notify("item/completed", `{"threadId":"thr-child","item":{"id":"running","type":"commandExecution","command":"make","status":"completed","aggregatedOutput":"built"}}`)
+				// Codex sends the waiting request again. Jean's answer ends the turn.
+				send(map[string]any{"jsonrpc": "2.0", "id": 902, "method": "item/commandExecution/requestApproval",
+					"params": map[string]any{"itemId": "child-3", "threadId": "thr-child", "turnId": "child-turn", "command": "claude-cli/claude --version"}})
+				continue
+			}
 			reply(id, `{"thread":{"status":{"type":"idle"},"turns":[{"id":"turn-1","status":"completed","items":[{"id":"item-1","type":"userMessage","text":"q"},{"id":"item-2","type":"agentMessage","text":"recovered answer"}]}]}}`)
 		case "thread/goal/get":
 			reply(id, `{"goal":{"objective":"from server"}}`)
@@ -121,6 +139,19 @@ func fakeAppServer() int {
 				notify("item/completed", `{"turnId":"turn-1","item":{"id":"plan-1","type":"plan","text":"1. Do it"}}`)
 				notify("item/completed", `{"turnId":"turn-1","item":{"id":"msg-1","type":"agentMessage","phase":"final_answer","text":"Plan ready"}}`)
 				notify("turn/completed", `{"turn":{"id":"turn-1","status":"completed"}}`)
+			case "agent":
+				notify("item/started", `{"threadId":"thr-new","item":{"id":"spawn-1","type":"subAgentActivity","kind":"started","agentThreadId":"thr-child","agentPath":"/root/lister"}}`)
+				notify("turn/started", `{"threadId":"thr-child","turn":{"id":"turn-child"}}`)
+				notify("item/completed", `{"threadId":"thr-new","item":{"id":"spawn-1","type":"subAgentActivity","kind":"started","agentThreadId":"thr-child","agentPath":"/root/lister"}}`)
+				notify("item/started", `{"threadId":"thr-child","item":{"id":"child-1","type":"commandExecution","command":"ls"}}`)
+				notify("item/completed", `{"threadId":"thr-child","item":{"id":"child-1","type":"commandExecution","command":"ls","aggregatedOutput":"bin"}}`)
+				notify("item/completed", `{"threadId":"thr-child","item":{"id":"child-msg","type":"agentMessage","text":"child text"}}`)
+				notify("thread/tokenUsage/updated", `{"threadId":"thr-child","tokenUsage":{"inputTokens":99,"outputTokens":99}}`)
+				notify("turn/completed", `{"threadId":"thr-child","turn":{"id":"turn-child","status":"failed","error":{"message":"child failed"}}}`)
+				notify("item/completed", `{"threadId":"thr-new","item":{"id":"done-1","type":"subAgentActivity","kind":"completed","agentThreadId":"thr-child","agentPath":"/root/lister"}}`)
+				// Jean's answer ends the turn: without it the turn hangs.
+				send(map[string]any{"jsonrpc": "2.0", "id": 901, "method": "item/commandExecution/requestApproval",
+					"params": map[string]any{"itemId": "child-2", "threadId": "thr-child", "turnId": "turn-child", "command": "claude-cli/claude --version"}})
 			case "fail":
 				notify("item/agentMessage/delta", `{"delta":"partial"}`)
 				notify("turn/completed", `{"turn":{"id":"turn-1","status":"failed","error":{"message":"refresh_token_invalidated"}}}`)

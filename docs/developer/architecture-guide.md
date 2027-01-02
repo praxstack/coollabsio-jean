@@ -1438,6 +1438,25 @@ Known limitations:
 - Mid-turn injection is observed CLI behavior (tested with Claude Code 2.1.285+), not a documented contract. This is why the setting is off by default.
 - One extra host process per running Claude session. Windows/WSL, older CLIs, and runs started before the setting was enabled keep the plain pipeline; steering them fails and the prompt is queued.
 
+## Codex subagent calls
+
+Codex sends the events of a subagent under the subagent's own `threadId`, on the
+same connection. `routeNotification` (`internal/chat/codex/server`) links that
+thread to the session's thread when an item names it (`transcript.AgentThreadIDs`),
+so its events and approval requests reach the session (`Event.ThreadID`).
+
+- Only tool items of a subagent are used (`isSubAgentToolEvent`). Its text, usage,
+  errors and `turn/completed` must not reach the code for the session's own turn.
+- Its calls get `parent_tool_use_id`: the first call of the turn that names the
+  thread (`transcript.AgentCalls`). They are no content blocks.
+- Run-log lines of a subagent have `agent_thread_id`. The parser uses the same rule.
+- A new connection (restart of Jean, or a dropped socket) gets no events of a
+  subagent until it sends `thread/resume` for the subagent's thread. Codex then also
+  sends a waiting approval request again, with the same id. `reattachSubAgents`
+  (`reattach.go`) does this for each subagent that the turn's snapshot names, and
+  writes the calls that Jean missed to the run log. For a turn that ended while Jean
+  was closed, it only reads them (`thread/read`).
+
 ## OpenCode 1.x and 2.x
 
 OpenCode 2.x (from 2.2.0) replaced the 1.x HTTP API (issue #896). Jean

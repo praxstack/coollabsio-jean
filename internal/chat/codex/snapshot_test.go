@@ -91,7 +91,7 @@ func TestSnapshotAppendSkipsTextItemsWrittenUnderLiveIDs(t *testing.T) {
 
 func TestSnapshotLinesMatchLiveNotificationLines(t *testing.T) {
 	item := `{"id":"msg-1","type":"agentMessage","text":"done"}`
-	live := notificationToHistoryLine("item/completed", tree(t, `{"item":`+item+`}`))
+	live := notificationToHistoryLine("item/completed", tree(t, `{"item":`+item+`}`), "")
 	lines := snapshotHistoryLines(tree(t, `{"thread":{"status":{"type":"active"},"turns":[{"id":"turn-1","status":"inProgress","items":[`+item+`]}]}}`), "turn-1", false)
 	if !slices.Contains(lines, live) {
 		t.Fatalf("snapshot lines %q lack live line %s", lines, live)
@@ -111,7 +111,7 @@ func TestNotificationHistoryLines(t *testing.T) {
 		{"item/agentMessage/delta", `{"delta":"x"}`, ``},
 		{"turn/completed", `{}`, ``},
 	} {
-		if got := notificationToHistoryLine(c.method, tree(t, c.params)); got != c.want {
+		if got := notificationToHistoryLine(c.method, tree(t, c.params), ""); got != c.want {
 			t.Errorf("%s %s\n got %s\nwant %s", c.method, c.params, got, c.want)
 		}
 	}

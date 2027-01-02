@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/coollabsio/jean/internal/chat/codex/internal/jv"
+	"github.com/coollabsio/jean/internal/chat/codex/transcript"
 	"github.com/coollabsio/jean/internal/chat/model"
 	"github.com/coollabsio/jean/internal/chat/proc"
 	"github.com/coollabsio/jean/internal/chat/store"
@@ -84,13 +85,18 @@ func (p *pendingRequests) failAll() {
 }
 
 // activeSessions maps Codex thread ids to the session consuming their events.
+// agents maps the thread of a sub-agent to the thread of the session that
+// started it: Codex sends a sub-agent's events under the sub-agent's own
+// thread id. A link outlives the turn, because a later turn can continue the
+// sub-agent.
 type activeSessions struct {
-	mu sync.Mutex
-	m  map[string]SessionContext
+	mu     sync.Mutex
+	m      map[string]SessionContext
+	agents map[string]string
 }
 
 func newActiveSessions() *activeSessions {
-	return &activeSessions{m: map[string]SessionContext{}}
+	return &activeSessions{m: map[string]SessionContext{}, agents: map[string]string{}}
 }
 
 func (s *activeSessions) put(threadID string, ctx SessionContext) {
@@ -145,10 +151,29 @@ func (s *activeSessions) pushAll(ev Event) {
 	}
 }
 
+// linkAgent routes the events of a sub-agent thread to the session that
+// consumes the events of threadID.
+func (s *activeSessions) linkAgent(agentThreadID, threadID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if root, ok := s.agents[threadID]; ok {
+		threadID = root // a sub-agent of a sub-agent
+	}
+	if _, ok := s.m[threadID]; ok && agentThreadID != threadID {
+		s.agents[agentThreadID] = threadID
+	}
+}
+
+// pushTo sends ev to the session of its thread, or of the thread that
+// started it as a sub-agent.
 func (s *activeSessions) pushTo(threadID string, ev Event) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	ev.ThreadID = threadID
 	ctx, ok := s.m[threadID]
+	if !ok {
+		ctx, ok = s.m[s.agents[threadID]]
+	}
 	if ok {
 		ctx.Events.Push(ev)
 	}
@@ -745,6 +770,18 @@ func RegisterSession(threadID string, ctx SessionContext) {
 	c.sessions.put(threadID, ctx)
 }
 
+// LinkAgent routes the events of a sub-agent thread to the session of
+// threadID. Live items link themselves (routeNotification); recovery links
+// the sub-agents that a snapshot names.
+func LinkAgent(agentThreadID, threadID string) {
+	mu.Lock()
+	c := current
+	mu.Unlock()
+	if c != nil {
+		c.sessions.linkAgent(agentThreadID, threadID)
+	}
+}
+
 // UnregisterSession stops routing the thread's events (closing its mailbox)
 // and releases one usage.
 func UnregisterSession(threadID string) {
@@ -918,6 +955,12 @@ func routeNotification(sessions *activeSessions, method string, params any) {
 	}
 	ev := Event{Kind: Notification, Method: method, Params: params}
 	if threadID, ok := jv.AsStr(threadIDValue); ok {
+		if method == "item/started" || method == "item/completed" {
+			// Link before the next message: it can be the sub-agent's first.
+			for _, agentThreadID := range transcript.AgentThreadIDs(jv.Get(params, "item")) {
+				sessions.linkAgent(agentThreadID, threadID)
+			}
+		}
 		sessions.pushTo(threadID, ev)
 		return
 	}

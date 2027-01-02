@@ -25,6 +25,33 @@ function toolCall(
 }
 
 describe('extractCodexAgents', () => {
+  it("lists an agent's own calls instead of the calls that control it", () => {
+    const agent = (id: string, thread: string, count?: number) => ({
+      ...toolCall('SpawnAgent', { id, receiver_thread_ids: [thread] }),
+      sub_tool_count: count,
+    })
+    const child = {
+      ...toolCall('Bash', { id: 'child', command: 'ls' }, 'bin'),
+      parent_tool_use_id: 'spawn-live',
+    }
+    const agents = extractCodexAgents(
+      [
+        agent('spawn-live', 'live'),
+        child,
+        // A history load holds the calls back and sends only their number.
+        agent('spawn-held', 'held', 7),
+        agent('spawn-idle', 'idle'),
+      ],
+      true
+    )
+
+    expect(agents).toMatchObject([
+      { id: 'live', toolCalls: [child], toolCount: 1 },
+      { id: 'held', toolCalls: [], toolCount: 7, toolCallId: 'spawn-held' },
+      { id: 'idle', toolCalls: [{ id: 'spawn-idle' }] },
+    ])
+  })
+
   it('updates spawned agent statuses from Codex collab agentsStates', () => {
     const tools = [
       toolCall('SpawnAgent', {

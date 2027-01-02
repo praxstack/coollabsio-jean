@@ -193,6 +193,42 @@ function describeCodexAgent(
   }
 }
 
+/** Tool calls that subagents made, keyed by the call that started the agent. */
+function groupSubagentToolCalls(
+  toolCalls: ToolCall[]
+): Map<string, ToolCall[]> {
+  const byParent = new Map<string, ToolCall[]>()
+  for (const tc of toolCalls) {
+    if (!tc.parent_tool_use_id) continue
+    const calls = byParent.get(tc.parent_tool_use_id) ?? []
+    calls.push(tc)
+    byParent.set(tc.parent_tool_use_id, calls)
+  }
+  return byParent
+}
+
+/**
+ * What a Codex agent did. `collabCalls` are the calls of its parent that name
+ * it (spawn, input, wait); they show only while no call of its own is known.
+ */
+function codexAgentActivity(
+  collabCalls: ToolCall[],
+  subToolCalls: Map<string, ToolCall[]>
+): Pick<SubAgent, 'toolCalls' | 'toolCount' | 'toolCallId' | 'subToolCount'> {
+  // The backend attaches all calls of one agent to one collab call.
+  const owner = collabCalls.find(
+    tc => tc.sub_tool_count || subToolCalls.has(tc.id)
+  )
+  if (!owner) return { toolCalls: collabCalls }
+  const calls = subToolCalls.get(owner.id) ?? []
+  return {
+    toolCalls: calls,
+    toolCount: Math.max(calls.length, owner.sub_tool_count ?? 0),
+    toolCallId: owner.id,
+    subToolCount: owner.sub_tool_count,
+  }
+}
+
 export function extractCodexAgents(
   toolCalls: ToolCall[],
   isSending: boolean,
@@ -200,6 +236,7 @@ export function extractCodexAgents(
 ): SubAgent[] {
   const agents = new Map<string, SubAgent>()
   const agentToolCalls = new Map<string, ToolCall[]>()
+  const subToolCalls = groupSubagentToolCalls(toolCalls)
 
   for (const tc of toolCalls) {
     const input = asRecord(tc.input)
@@ -264,11 +301,17 @@ export function extractCodexAgents(
     }
   }
 
-  // Codex sub_agent_activity has no "completed" kind. A normal parent turn end
+  // Codex before 0.180 does not report that an agent completed. A normal parent turn end
   // is therefore the terminal completion signal for agents that still have a
   // running state. Keep cancellation distinct so abandoned work is not green.
   return Array.from(agents.values()).map(rawAgent => {
-    const agent = { ...rawAgent, toolCalls: agentToolCalls.get(rawAgent.id) }
+    const agent: SubAgent = {
+      ...rawAgent,
+      ...codexAgentActivity(
+        agentToolCalls.get(rawAgent.id) ?? [],
+        subToolCalls
+      ),
+    }
     if (isSending || agent.status !== 'in_progress') return agent
     return {
       ...agent,
@@ -301,14 +344,7 @@ export function extractClaudeAgents(
   isSending: boolean,
   parentTurnCancelled = false
 ): SubAgent[] {
-  const subToolCalls = new Map<string, ToolCall[]>()
-  for (const tc of toolCalls) {
-    if (tc.parent_tool_use_id) {
-      const calls = subToolCalls.get(tc.parent_tool_use_id) ?? []
-      calls.push(tc)
-      subToolCalls.set(tc.parent_tool_use_id, calls)
-    }
-  }
+  const subToolCalls = groupSubagentToolCalls(toolCalls)
 
   const agents: SubAgent[] = []
   for (const tc of toolCalls) {

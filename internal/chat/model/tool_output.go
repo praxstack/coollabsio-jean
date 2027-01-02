@@ -117,15 +117,25 @@ func heldBackTool(name string) bool {
 	return previewedTool(name) && !strings.HasPrefix(name, "mcp__jean") && !strings.HasPrefix(name, "mcp:jean")
 }
 
+// agentTool reports a call that the calls of a subagent belong to: Task/Agent,
+// or a Codex collab call.
+func agentTool(name string) bool {
+	switch name {
+	case "Task", "Agent", "SpawnAgent", "SendInput", "ResumeAgent", "WaitForAgents", "CloseAgent":
+		return true
+	}
+	return false
+}
+
 // HoldBackSubagentCalls removes the calls that a subagent made from msg and
-// sets SubToolCount on its Task/Agent call. A call without a result stays:
+// sets SubToolCount on its agent call (agentTool). A call without a result stays:
 // its live result needs it. One turn that runs many subagents
 // can hold 10,000 calls (35 MB with previews) under a few collapsed rows. It
 // copies the slices before it changes them: msg can be a cached parsed run.
 func HoldBackSubagentCalls(msg *ChatMessage) {
-	agents := map[string]int{} // Task/Agent call id -> its calls
+	agents := map[string]int{} // agent call id -> its calls
 	for i := range msg.ToolCalls {
-		if call := &msg.ToolCalls[i]; call.Name == "Task" || call.Name == "Agent" {
+		if call := &msg.ToolCalls[i]; agentTool(call.Name) {
 			agents[call.ID] = 0
 		}
 	}

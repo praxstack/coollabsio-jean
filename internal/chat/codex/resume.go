@@ -174,7 +174,7 @@ func resumeAfterCrash(rt *core.Runtime, sessionID, worktreeID, runID, outputFile
 		isYoloMode := mode == "yolo"
 		registry.SetYoloAutoApprove(sessionID, isYoloMode)
 
-		resp := processTurnEvents(rt, sessionID, worktreeID, runID, threadID, outputFile, mode == "plan", mode == "build", isYoloMode, mailbox, recoveryPollInterval, turnID)
+		resp := processTurnEvents(rt, sessionID, worktreeID, runID, threadID, outputFile, mode == "plan", mode == "build", isYoloMode, mailbox, recoveryPollInterval, turnID, snapshot)
 
 		server.UnregisterSession(threadID)
 		registry.UnregisterCodexTurn(sessionID)
@@ -201,6 +201,7 @@ func resumeAfterCrash(rt *core.Runtime, sessionID, worktreeID, runID, outputFile
 		if err := appendSnapshotToHistoryFile(outputFile, snapshot, turnID, disposition == dispositionIdle); err != nil {
 			log.Printf("Failed to append Codex recovery snapshot: %v", err)
 		}
+		backfillSubAgents(outputFile, readSubAgents(threadID, snapshot, turnID, "thread/read"))
 	}
 
 	switch {

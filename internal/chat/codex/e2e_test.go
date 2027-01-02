@@ -9,6 +9,7 @@ import (
 
 	"github.com/coollabsio/jean/internal/chat/backend"
 	"github.com/coollabsio/jean/internal/chat/codex/internal/jv"
+	"github.com/coollabsio/jean/internal/chat/codex/transcript"
 	"github.com/coollabsio/jean/internal/chat/model"
 	"github.com/coollabsio/jean/internal/chat/registry"
 	"github.com/coollabsio/jean/internal/chat/store"
@@ -434,5 +435,103 @@ func TestOneShotRunsCodexExec(t *testing.T) {
 	t.Setenv("PATH", t.TempDir()) // never fall back to a real codex
 	if _, err := oneShot(t.Context(), rt, backend.OneShotRequest{Prompt: "x"}); err == nil || err.Error() != "Codex CLI not installed" {
 		t.Fatalf("missing CLI = %v", err)
+	}
+}
+
+func TestSubAgentCallsAreShownUnderTheirAgentLiveAndAfterAReload(t *testing.T) {
+	rt, rec := fakeCodex(t)
+	req, writer := startCodexRun(t, rt, "s-agent", "build")
+	defer writer.Close()
+	req.Message = "agent"
+
+	result, err := runTurn(t.Context(), rt, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Content != "decision=accept" || result.ErrorEmitted || result.Usage == nil || result.Usage.InputTokens != 10 {
+		t.Fatalf("the sub-agent's text, failure and usage must stay out of the turn: %+v", result)
+	}
+	running := &model.RunEntry{RunID: "r", Status: model.RunRunning}
+	reloaded, err := transcript.ParseRunToMessage(strings.Split(runLog(t, req.OutputFile), "\n"), running)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]struct {
+		calls  []model.ToolCall
+		blocks []model.ContentBlock
+	}{"live": {result.ToolCalls, result.ContentBlocks}, "reloaded": {reloaded.ToolCalls, reloaded.ContentBlocks}} {
+		if len(got.calls) != 2 || got.calls[0].ID != "spawn-1" || got.calls[1].ID != "child-1" {
+			t.Fatalf("%s calls %+v", name, got.calls)
+		}
+		spawn, child := got.calls[0], got.calls[1]
+		if child.Name != "Bash" || child.ParentToolUseID == nil || *child.ParentToolUseID != "spawn-1" || child.Output == nil || *child.Output != "bin" {
+			t.Errorf("%s child %+v", name, child)
+		}
+		if spawn.ParentToolUseID != nil || !strings.Contains(string(spawn.Input), `"status":"completed"`) || strings.Contains(string(spawn.Input), `"running"`) {
+			t.Errorf("%s: a finished sub-agent must not stay running: %s", name, spawn.Input)
+		}
+		for _, block := range got.blocks {
+			if block.ToolCallID == "child-1" {
+				t.Errorf("%s: a sub-agent call is a block of the reply", name)
+			}
+		}
+	}
+	if uses := strings.Join(rec.find("chat:tool_use"), ""); !strings.Contains(uses, `"parent_tool_use_id":"spawn-1"`) {
+		t.Errorf("tool use events %s", uses)
+	}
+}
+
+func TestResumeConnectsToTheRunningSubAgentsAgain(t *testing.T) {
+	rt, rec := fakeCodex(t)
+	req, writer := startCodexRun(t, rt, "s-reattach", "build")
+	writer.Close()
+	// Jean stopped while the sub-agent ran "make".
+	before := `{"type":"item.completed","item":{"id":"spawn-1","type":"sub_agent_activity","kind":"started","agent_thread_id":"thr-child","agent_path":"/root/lister"}}
+{"type":"item.started","agent_thread_id":"thr-child","item":{"id":"running","type":"command_execution","command":"make"}}
+`
+	if err := os.WriteFile(req.OutputFile, []byte(before), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	thread, turn := "thr-agents", "turn-1"
+	finished := make(chan struct{})
+	outcome, err := resumeRun(t.Context(), rt, backend.ResumeRequest{
+		SessionID: "s-reattach", WorktreeID: "wt-1", OutputFile: req.OutputFile,
+		Run:  model.RunEntry{RunID: req.RunID, CodexThreadID: &thread, CodexTurnID: &turn},
+		Done: func() { close(finished) },
+	})
+	if err != nil || outcome != backend.ResumeStarted {
+		t.Fatalf("outcome %v, %v", outcome, err)
+	}
+	select {
+	case <-finished:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the sub-agent's approval request was not answered")
+	}
+
+	msg, err := transcript.ParseRunToMessage(strings.Split(runLog(t, req.OutputFile), "\n"), &model.RunEntry{Status: model.RunRunning})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outputs := map[string]string{}
+	for _, call := range msg.ToolCalls {
+		if _, twice := outputs[call.ID]; twice {
+			t.Errorf("%s is listed twice", call.ID)
+		}
+		outputs[call.ID] = ""
+		if call.Output != nil {
+			outputs[call.ID] = *call.Output
+		}
+		if call.ID != "spawn-1" && (call.ParentToolUseID == nil || *call.ParentToolUseID != "spawn-1") {
+			t.Errorf("%s has no parent", call.ID)
+		}
+	}
+	if len(outputs) != 3 || outputs["missed"] != "bin" || outputs["running"] != "built" {
+		t.Errorf("calls after recovery: %v", outputs)
+	}
+	if uses := strings.Join(rec.find("chat:tool_use"), ""); !strings.Contains(uses, `"missed"`) || strings.Contains(uses, `"old"`) {
+		t.Errorf("tool use events %s", uses)
+	}
+	if results := strings.Join(rec.find("chat:tool_result"), ""); !strings.Contains(results, "built") {
+		t.Errorf("tool result events %s", results)
 	}
 }
