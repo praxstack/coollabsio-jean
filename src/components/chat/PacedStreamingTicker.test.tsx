@@ -1,5 +1,5 @@
 import type { ComponentProps } from 'react'
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen } from '@/test/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   PacedStreamingTicker,
@@ -15,6 +15,7 @@ vi.mock('./CompactStreamingTicker', () => ({
 const ui = (text: string) => {
   const props = {
     sessionId: 's1',
+    onSendAnswer: vi.fn(),
     contentBlocks: [{ type: 'text', text }],
     toolCalls: [],
     streamingContent: text,
@@ -24,6 +25,15 @@ const ui = (text: string) => {
 
 describe('PacedStreamingTicker', () => {
   afterEach(() => vi.useRealTimers())
+
+  it('shows choices before idle or completion and withdraws them if the reply changes', () => {
+    vi.useFakeTimers()
+    const question = 'Which view?\nReply with a number:\n1. Grid\n2. List'
+    const { rerender } = render(ui(question))
+    expect(screen.getByRole('button', { name: /Grid/ })).toBeDisabled()
+    rerender(ui('Continuing the work.'))
+    expect(screen.queryByRole('button', { name: /Grid/ })).toBeNull()
+  })
 
   it('shows unfinished text only when the stream is idle', () => {
     vi.useFakeTimers()

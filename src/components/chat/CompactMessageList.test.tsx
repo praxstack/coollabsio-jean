@@ -457,6 +457,26 @@ describe('CompactMessageList', () => {
     ).toBeVisible()
   })
 
+  it('keeps a question actionable when it is the entire reply after tools', () => {
+    const onSendAnswer = vi.fn()
+    const text = 'Which view?\n1. Grid\n2. List'
+    renderCompact(
+      [
+        message('u', 'user', 100, 'choose'),
+        message('a', 'assistant', 104, text, {
+          tool_calls: [{ id: 'tool', name: 'Read', input: {} }],
+          content_blocks: [
+            { type: 'tool_use', tool_call_id: 'tool' },
+            { type: 'text', text },
+          ],
+        }),
+      ],
+      { onSendAnswer }
+    )
+    fireEvent.click(screen.getByRole('button', { name: /Grid$/ }))
+    expect(onSendAnswer).toHaveBeenCalledWith('1. Grid')
+  })
+
   it('shows options of a question in a text-only reply as buttons', () => {
     const onSendAnswer = vi.fn()
     const text =

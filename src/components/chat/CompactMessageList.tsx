@@ -1,3 +1,5 @@
+import { CompactReply } from './CompactReply'
+import { splitCompactReply } from './compact-reply'
 import {
   forwardRef,
   memo,
@@ -10,7 +12,6 @@ import {
   useState,
 } from 'react'
 import { ChevronRight, Activity, Brain } from '@/components/icons/reicon'
-import { Markdown } from '@/components/ui/markdown'
 import {
   REVEAL_CHAT_MESSAGE_EVENT,
   type RevealChatMessageDetail,
@@ -56,16 +57,10 @@ import {
 } from './tool-call-utils'
 import { MessageTiming } from './MessageTiming'
 import { getAssistantDurationMs } from './time-utils'
-import {
-  parseInlineQuestions,
-  type InlineQuestions,
-} from './inline-question-utils'
-import { InlineQuestionOptions } from './InlineQuestionOptions'
-import { ParallelPlanCard } from './ParallelPlanCard'
+import type { InlineQuestions } from './inline-question-utils'
 import {
   nextStepsAsText,
   nextStepsUsed,
-  splitParallelPlan,
   type PlanTask,
 } from './parallel-plan-utils'
 import {
@@ -75,12 +70,7 @@ import {
   summarizeToolCall,
 } from './ToolCallInline'
 import type { MessageListHandle } from './message-list-handle'
-import { MessageThreadContextMenu } from './message-thread-context-menu'
-import {
-  RECAP_HEADING_RE,
-  extractRecapSection,
-  stripRecapFromMessage,
-} from './recap-utils'
+import { RECAP_HEADING_RE, stripRecapFromMessage } from './recap-utils'
 
 interface CompactMessageListProps {
   messages: ChatMessage[]
@@ -839,17 +829,9 @@ export const CompactMessageList = memo(
               ? `compact-${first.message.id}`
               : `compact-${first.message.id}-${last.message.id}`
           const text = findLatestAssistantText(buffer)
-          // A `## Recap` section replaces the whole turn in the compact view
-          const recap = text && (extractRecapSection(text) ?? text)
-          // Proposed parallel work shows as a card below the text
-          const plan = recap ? splitParallelPlan(recap) : null
-          const shown = plan?.rest ?? recap
-          // A numbered question shows as a question block below the text
-          const asked = shown ? parseInlineQuestions(shown) : null
-          const askedBefore =
-            !asked && text && text !== recap ? parseInlineQuestions(text) : null
-          const inlineQuestion = asked ?? askedBefore
-          const planTasks = plan?.tasks ?? null
+          const reply = text ? splitCompactReply(text) : null
+          const inlineQuestion = reply?.inlineQuestion ?? null
+          const planTasks = reply?.planTasks ?? null
           // Only the end of a turn has open questions, not text inside it
           const next = messages[last.globalIndex + 1]
           const isOpen =
@@ -864,13 +846,10 @@ export const CompactMessageList = memo(
             kind: 'compact',
             messages: buffer,
             key: compactKey,
-            latestText: asked?.rest ?? shown,
+            latestText: reply?.latestText ?? null,
             inlineQuestion,
             planTasks,
-            openText:
-              isOpen && text && recap
-                ? nextStepsAsText(askedBefore ? text : recap)
-                : null,
+            openText: isOpen && reply ? nextStepsAsText(reply.openText) : null,
           })
           buffer = []
         }
@@ -1211,32 +1190,15 @@ export const CompactMessageList = memo(
             )
             const showLatestText =
               !hasCancelledMessage &&
-              Boolean(shownText) &&
+              (Boolean(shownText) ||
+                (isLatestCompact &&
+                  !!onSendAnswer &&
+                  !!(item.inlineQuestion || item.planTasks))) &&
               !(isLatestCompact && latestTextIsRecap && latestRunHasPlan)
             const surfaceRecap = latestTextIsRecap && showLatestText
             // Only the last message has the panel
             const inlineQuestion = isLatestCompact ? item.inlineQuestion : null
             const planTasks = isLatestCompact ? item.planTasks : null
-            const latestText = latestTextIsRecap
-              ? (shownText ?? '').replace(RECAP_HEADING_RE, '').trim()
-              : (shownText ?? '')
-            const latestTextMarkdown = (
-              <MessageThreadContextMenu
-                messageText={latestText}
-                copyMessageLabel="Copy response"
-              >
-                <div>
-                  <Markdown
-                    streaming={false}
-                    recapBody={latestTextIsRecap}
-                    messageId={item.key}
-                    sessionId={sessionId}
-                  >
-                    {latestText}
-                  </Markdown>
-                </div>
-              </MessageThreadContextMenu>
-            )
             return (
               <div key={item.key}>
                 <CompactActivityRow
@@ -1248,27 +1210,16 @@ export const CompactMessageList = memo(
                   recapShownExternally={surfaceRecap}
                 />
                 {showLatestText && (
-                  <div className="pb-4">
-                    {latestTextMarkdown}
-                    {inlineQuestion && !planTasks && onSendAnswer && (
-                      <InlineQuestionOptions
-                        questions={inlineQuestion.questions}
-                        sessionId={sessionId}
-                        disabled={isSending}
-                        onSend={onSendAnswer}
-                      />
-                    )}
-                    {planTasks && onSendAnswer && (
-                      <ParallelPlanCard
-                        tasks={planTasks}
-                        questions={inlineQuestion?.questions}
-                        worktreeId={worktreeId}
-                        sessionId={sessionId}
-                        disabled={isSending}
-                        onSend={onSendAnswer}
-                      />
-                    )}
-                  </div>
+                  <CompactReply
+                    shownText={shownText ?? ''}
+                    inlineQuestion={inlineQuestion}
+                    planTasks={planTasks}
+                    messageId={item.key}
+                    sessionId={sessionId}
+                    worktreeId={worktreeId}
+                    isSending={isSending}
+                    onSendAnswer={onSendAnswer}
+                  />
                 )}
               </div>
             )

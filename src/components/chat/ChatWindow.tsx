@@ -3051,6 +3051,8 @@ const ChatWindowContent = memo(function ChatWindowContent({
                                     currentToolCalls.length > 0 ||
                                     streamingContent.trim().length > 0) && (
                                     <PacedStreamingTicker
+                                      worktreeId={activeWorktreeId}
+                                      onSendAnswer={sendMagicPrompt}
                                       sessionId={activeSessionId}
                                       contentBlocks={
                                         currentStreamingContentBlocks
