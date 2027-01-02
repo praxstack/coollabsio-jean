@@ -86,7 +86,7 @@ describe('SubSessionStrip', () => {
     const panel = screen.getByTestId('sub-session-strip')
     const [first, ...rest] = within(panel).getAllByTestId('linked-session-card')
     expect(rest).toHaveLength(0)
-    if (!first) throw new Error('expected a sub-session card')
+    if (!first) throw new Error('expected a subsession card')
 
     expect(first).toHaveTextContent('Write changelog')
     expect(within(first).getByRole('img', { name: 'Vibing' })).toBeVisible()
@@ -99,7 +99,7 @@ describe('SubSessionStrip', () => {
       within(panel).getByRole('button', { name: /Finished \(1\)/ })
     )
     const second = within(panel).getByText('Check CI').closest('button')
-    if (!second) throw new Error('expected finished sub-session card')
+    if (!second) throw new Error('expected finished subsession card')
     expect(within(second).getByRole('img', { name: 'Completed' })).toBeVisible()
     expect(second).toHaveTextContent('2m ago')
     expect(second).not.toHaveTextContent('CI is green on main.')
@@ -328,7 +328,7 @@ describe('SubSessionStrip', () => {
 
     await screen.findByRole('button', { name: /Finished \(4\)/ })
     await userEvent.click(
-      screen.getByRole('button', { name: 'Close finished sub-sessions' })
+      screen.getByRole('button', { name: 'Close finished subsessions' })
     )
 
     expect(closed).toEqual([
@@ -463,7 +463,7 @@ describe('SubSessionStrip', () => {
     )
 
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Close finished sub-sessions' })
+      await screen.findByRole('button', { name: 'Close finished subsessions' })
     )
 
     expect(closed).toEqual(['done-first'])
@@ -476,11 +476,11 @@ describe('SubSessionStrip', () => {
     )
 
     const strip = screen.getByTestId('sub-session-strip')
-    expect(strip).toHaveTextContent('Sub-sessions1 running')
+    expect(strip).toHaveTextContent('Subsessions1 running')
     expect(within(strip).queryByTestId('linked-session-card')).toBeNull()
 
     await userEvent.click(
-      within(strip).getByRole('button', { name: /Sub-sessions/ })
+      within(strip).getByRole('button', { name: /Subsessions/ })
     )
 
     const cards = within(strip).getAllByTestId('linked-session-card')
@@ -499,7 +499,7 @@ describe('SubSessionStrip', () => {
       <SubSessionStrip sessionId="lead" sessions={sessions} worktreeId="wt" />
     )
     const { unmount } = render(strip)
-    await userEvent.click(screen.getByRole('button', { name: /Sub-sessions/ }))
+    await userEvent.click(screen.getByRole('button', { name: /Subsessions/ }))
     expect(screen.queryByTestId('linked-session-card')).toBeNull()
 
     unmount()

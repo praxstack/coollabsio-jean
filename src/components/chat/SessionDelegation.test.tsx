@@ -32,7 +32,7 @@ it('names the started sub-sessions without their models', () => {
     <ParallelStartLine names={['F1 Lease · claude-opus-5-6', 'F2 · m']} />
   )
   expect(container).toHaveTextContent(
-    'Started 2 sub-sessions: F1 Lease, F2. The results come here when all of them finish.'
+    'Started 2 subsessions: F1 Lease, F2. The results come here when all of them finish.'
   )
 })
 

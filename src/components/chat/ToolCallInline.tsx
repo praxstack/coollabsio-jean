@@ -245,7 +245,7 @@ function formatSubAgentActivity(
     string,
     { status?: string } | undefined
   >
-  const name = codexSubagentDetail(input) ?? 'sub-agent'
+  const name = codexSubagentDetail(input) ?? 'subagent'
   const lines = [`Agent: ${name}`]
   const model =
     typeof input.model === 'string' && input.model.trim()
@@ -1895,7 +1895,7 @@ function getToolDisplay(toolCall: ToolCall): ToolDisplay {
       return {
         icon: <Users className="size-3.5 shrink-0" />,
         label: 'Spawn Agent',
-        detail: codexSubagentDetail(input) ?? 'sub-agent',
+        detail: codexSubagentDetail(input) ?? 'subagent',
         expandedContent:
           formatSubAgentActivity(input) ??
           prompt ??

@@ -75,7 +75,7 @@ export function ParallelStartLine({ names }: { names: string[] }) {
   const titles = names.map(name => name.replace(/ · [^·]*$/, ''))
   return (
     <p className="px-2.5 py-1 text-center text-xs text-muted-foreground [overflow-wrap:anywhere]">
-      Started {names.length} {one ? 'sub-session' : 'sub-sessions'}:{' '}
+      Started {names.length} {one ? 'subsession' : 'subsessions'}:{' '}
       {titles.join(', ')}.{' '}
       {one
         ? 'The result comes here when it finishes.'

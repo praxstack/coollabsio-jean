@@ -350,9 +350,7 @@ const WorktreeSessionList = memo(function WorktreeSessionList({
                     <button
                       type="button"
                       aria-label={
-                        row.collapsed
-                          ? 'Show sub-sessions'
-                          : 'Hide sub-sessions'
+                        row.collapsed ? 'Show subsessions' : 'Hide subsessions'
                       }
                       aria-expanded={!row.collapsed}
                       className={cn(

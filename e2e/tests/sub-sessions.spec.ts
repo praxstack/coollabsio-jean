@@ -76,7 +76,7 @@ test.describe('Sub-sessions', () => {
           .click()
         await mockPage
           .getByTestId('sub-session-strip')
-          .getByRole('button', { name: /Sub-sessions/ })
+          .getByRole('button', { name: /Subsessions/ })
           .click()
       } else {
         await tabNames(mockPage).filter({ hasText: 'Plan the release' }).click()
@@ -86,7 +86,7 @@ test.describe('Sub-sessions', () => {
         .filter({ visible: true })
       await expect(finished).toBeVisible()
       await mockPage
-        .getByRole('button', { name: 'Close finished sub-sessions' })
+        .getByRole('button', { name: 'Close finished subsessions' })
         .filter({ visible: true })
         .click()
       await expect(finished).toHaveCount(0)
@@ -112,7 +112,7 @@ test.describe('Sub-sessions', () => {
           .getByTestId('mobile-left-sidebar')
           .getByText('Plan the release')
           .click()
-        await strip.getByRole('button', { name: /Sub-sessions/ }).click()
+        await strip.getByRole('button', { name: /Subsessions/ }).click()
       } else {
         await tabNames(mockPage).filter({ hasText: 'Plan the release' }).click()
       }
@@ -201,7 +201,7 @@ test.describe('Sub-sessions', () => {
           .click()
         await mockPage
           .getByTestId('sub-session-strip')
-          .getByRole('button', { name: /Sub-sessions/ })
+          .getByRole('button', { name: /Subsessions/ })
           .click()
       }
 

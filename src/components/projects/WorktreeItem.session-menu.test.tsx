@@ -299,13 +299,11 @@ describe('WorktreeItem session context menu', () => {
       const user = userEvent.setup()
       renderExpanded()
 
-      await user.click(
-        screen.getByRole('button', { name: 'Hide sub-sessions' })
-      )
+      await user.click(screen.getByRole('button', { name: 'Hide subsessions' }))
 
       expect(rowNames()).toEqual(['Plain chat', 'Lead chat'])
       expect(
-        screen.getByRole('button', { name: 'Show sub-sessions' })
+        screen.getByRole('button', { name: 'Show subsessions' })
       ).toBeInTheDocument()
     })
 
@@ -314,7 +312,7 @@ describe('WorktreeItem session context menu', () => {
       renderExpanded()
 
       expect(
-        screen.queryByRole('button', { name: /sub-sessions/ })
+        screen.queryByRole('button', { name: /subsessions/ })
       ).not.toBeInTheDocument()
     })
 

@@ -269,8 +269,8 @@ function CloseFinishedButton({
   return (
     <button
       type="button"
-      aria-label="Close finished sub-sessions"
-      title="Close finished sub-sessions"
+      aria-label="Close finished subsessions"
+      title="Close finished subsessions"
       disabled={closing || !worktree?.path}
       onClick={() => close(closable)}
       className="shrink-0 rounded px-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
@@ -315,8 +315,8 @@ function CloseStoppedButton({
       aria-label={`Close ${card.session.name}`}
       title={
         ids
-          ? 'Close sub-session'
-          : 'It has queued messages or unfinished sub-sessions'
+          ? 'Close subsession'
+          : 'It has queued messages or unfinished subsessions'
       }
       disabled={!ids || closing || !worktreePath}
       onClick={() => ids && close([ids])}
@@ -616,7 +616,7 @@ function SubSessionDropdown({
       >
         <CollapsibleTrigger className="flex w-full min-w-0 cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-xs text-muted-foreground select-none hover:bg-muted/50">
           <GitFork className="size-4 shrink-0" />
-          <span className="shrink-0 font-medium">Sub-sessions</span>
+          <span className="shrink-0 font-medium">Subsessions</span>
           {!isOpen && runningCount > 0 && <WorkingWaveform />}
           <Badge variant="subtle">
             {runningCount > 0

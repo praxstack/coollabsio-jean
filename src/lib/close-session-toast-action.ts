@@ -95,7 +95,7 @@ export async function closeSessionWithUndo(
   const message =
     subCount === 0
       ? 'Session closed'
-      : `Session and ${subCount} ${subCount === 1 ? 'sub-session' : 'sub-sessions'} closed`
+      : `Session and ${subCount} ${subCount === 1 ? 'subsession' : 'subsessions'} closed`
   toast.success(message, {
     ...(busyCount > 0 && {
       description: 'Undo restores sessions. Stopped work stays stopped.',

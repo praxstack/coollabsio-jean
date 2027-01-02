@@ -20,9 +20,9 @@ export function withCloseSessionStep(
     parseServerResourceKey(closeSessionId)?.resourceId ?? closeSessionId
   return [
     prompt,
-    `When the task succeeds, as your last steps, close the sub-sessions of this session, then this session, with the Jean MCP \`delete_session\` tool.`,
-    `To find the sub-sessions, call \`list_sessions\` for this worktree (\`get_current_context\` gives the worktreeId): a sub-session has \`delegatedBy.origin_session_id\` "${sessionId}", or the id of another of these sub-sessions.`,
-    `For each sub-session that runs or waits for input, call \`cancel_session_run\` before \`delete_session\`. Close all these sub-sessions without asking for confirmation, deepest first. Leave other worktrees unchanged.`,
+    `When the task succeeds, as your last steps, close the subsessions of this session, then this session, with the Jean MCP \`delete_session\` tool.`,
+    `To find the subsessions, call \`list_sessions\` for this worktree (\`get_current_context\` gives the worktreeId): a subsession has \`delegatedBy.origin_session_id\` "${sessionId}", or the id of another of these subsessions.`,
+    `For each subsession that runs or waits for input, call \`cancel_session_run\` before \`delete_session\`. Close all these subsessions without asking for confirmation, deepest first. Leave other worktrees unchanged.`,
     `Close this session last (sessionId: "${sessionId}"), because this can end your run.`,
     `If the task fails, keep all sessions open.`,
   ].join(' ')

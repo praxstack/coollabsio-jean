@@ -630,7 +630,7 @@ export function RecentWorktreesList({
     const status =
       subSessionNeed &&
       (ownStatus.tone === 'idle' || ownStatus.tone === 'completed')
-        ? { label: `Sub-session ${subSessionNeed}`, tone: subSessionNeed }
+        ? { label: `Subsession ${subSessionNeed}`, tone: subSessionNeed }
         : ownStatus
     const statusClassName =
       status.tone === 'waiting'

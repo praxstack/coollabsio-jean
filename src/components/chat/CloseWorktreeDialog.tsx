@@ -128,7 +128,7 @@ function CloseWorktreeDialogContent({
               checked={closeSubSessions}
               onCheckedChange={checked => setCloseSubSessions(checked === true)}
             />
-            {`Also close ${subSessionCount} sub-session${subSessionCount === 1 ? '' : 's'}`}
+            {`Also close ${subSessionCount} subsession${subSessionCount === 1 ? '' : 's'}`}
             {busySubSessionCount > 0 &&
               ` and stop ${busySubSessionCount} still running or waiting`}
           </label>

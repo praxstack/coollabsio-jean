@@ -170,7 +170,7 @@ describe('afterSuccessCloseOptions', () => {
         ])
         const [message, undoToast] =
           vi.mocked(toast.success).mock.calls[0] ?? []
-        expect(message).toBe('Session and 4 sub-sessions closed')
+        expect(message).toBe('Session and 4 subsessions closed')
         expect(undoToast?.description).toBeDefined()
 
         tapAction(undoToast)
