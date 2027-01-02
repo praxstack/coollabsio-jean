@@ -115,6 +115,10 @@ export function SidebarHeader({
   const shortcutOf = useShortcutLabel()
   const density = useProjectsStore(state => state.sidebarDensity)
   const recentOptions = useProjectsStore(state => state.recentViewOptions)
+  // Compact rows always show status dots, so the option has no effect there.
+  const showOptions = SHOW_OPTIONS.filter(
+    ({ key }) => key !== 'showStatusText' || density === 'detailed'
+  )
   const hasProject = useProjectsStore(state => !!state.selectedProjectId)
   const newSessionShortcut = shortcutOf('new_session')
   const newWorktreeShortcut = shortcutOf('new_worktree')
@@ -249,7 +253,7 @@ export function SidebarHeader({
           <DropdownMenuLabel className="text-2xs text-muted-foreground">
             Show
           </DropdownMenuLabel>
-          {SHOW_OPTIONS.map(({ key, label }) => (
+          {showOptions.map(({ key, label }) => (
             <DropdownMenuCheckboxItem
               key={key}
               checked={recentOptions[key]}
